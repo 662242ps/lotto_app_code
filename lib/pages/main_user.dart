@@ -11,6 +11,7 @@ import '../model/response/Wallet_Get_Request.dart';
 import '../model/request/orders_post_req.dart';
 
 import 'package:flutter_application_2/pages/wallet_up.dart';
+import 'package:flutter_application_2/pages/login.dart'; // ➕ ใช้พาไปหน้า Login ตอนบังคับออก
 
 class MainUser extends StatefulWidget {
   final int userIdx;
@@ -36,6 +37,7 @@ class _MainUserState extends State<MainUser> {
   bool _canShow(LottoResponse e) {
     final s = (e.status ?? '').trim();
     return s == 'ยังไม่ถูกซื้อ' || s.isEmpty || s.toLowerCase() == 'available';
+    // เพิ่มสถานะอื่น ๆ ที่ถือว่ายังขายได้ตามต้องการ
   }
 
   String pretty(String? six) {
@@ -54,6 +56,133 @@ class _MainUserState extends State<MainUser> {
     _load();
     _loadWallet();
   }
+
+  // =========================
+  // GUARD: กันการทำงานภายในหน้า
+  // =========================
+
+  /// ตรวจว่าผู้ใช้ยังมีอยู่จริงจาก API `/users/{id}`
+  /// - คืน true เมื่อยังใช้งานได้
+  /// - ถ้าไม่พบ/พัง จะแสดง dialog และพาไป login จากนั้นคืน false
+  Future<bool> _ensureUserValid() async {
+    try {
+      // กันเลขผิดปกติ
+      if (widget.userIdx <= 0) {
+        await _forceLogoutDialog();
+        return false;
+      }
+
+      final cfg = await Configuration.getConfig();
+      final base = (cfg['apiEndpoint'] ?? '').toString();
+      if (base.isEmpty) {
+        await _forceLogoutDialog();
+        return false;
+      }
+
+      // ใช้ endpoint เดียวกับที่โหลด wallet (ในไฟล์นี้ใช้ /users/{id} อยู่แล้ว)
+      final url = Uri.parse('$base/users/${widget.userIdx}');
+      final res = await http.get(url);
+
+      if (res.statusCode != 200) {
+        await _forceLogoutDialog();
+        return false;
+      }
+
+      // body ต้องมีอย่างน้อย user_id
+      final data = jsonDecode(res.body);
+      if (data == null || (data is! Map) || data['user_id'] == null) {
+        await _forceLogoutDialog();
+        return false;
+      }
+
+      return true;
+    } catch (_) {
+      await _forceLogoutDialog();
+      return false;
+    }
+  }
+
+  Future<void> _forceLogoutDialog() async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: false, // ต้องกด "ตกลง" เท่านั้น
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xF21F2937), // ดำทึบโปร่งเล็กน้อย
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white24, width: 1),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 20,
+                  offset: Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.white,
+                    size: 64,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'บัญชีคุณไม่มีอยู่แล้ว',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'โปรดเข้าสู่ระบบใหม่',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.white),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context); // ปิด dialog
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(builder: (_) => const Login()),
+                          (route) => false,
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text('ตกลง'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // =========================
+  // โหลดข้อมูล
+  // =========================
 
   // โหลดรายการลอตเตอรี่
   void _load() async {
@@ -121,8 +250,16 @@ class _MainUserState extends State<MainUser> {
     });
   }
 
+  // =========================
+  // Actions ที่ต้องใช้ userId
+  // =========================
+
   // ---------- POST orders ----------
   Future<void> orders(int userId, int lottoId, double price) async {
+    // ✋ กันก่อนสั่งซื้อ: ตรวจ user ยังอยู่ไหม
+    final ok = await _ensureUserValid();
+    if (!ok) return;
+
     try {
       // ✅ เช็คเงินอีกครั้ง
       final walletVal = double.tryParse(_wallet?.wallet ?? '0') ?? 0;
@@ -194,6 +331,10 @@ class _MainUserState extends State<MainUser> {
     double wallet,
     int lottoId,
   ) async {
+    // ✋ กันก่อนเปิด dialog ซื้อ: ตรวจ user ยังอยู่ไหม
+    final ok = await _ensureUserValid();
+    if (!ok) return;
+
     if (wallet < price) {
       await showDialog(
         context: context,
@@ -252,6 +393,10 @@ class _MainUserState extends State<MainUser> {
                     Expanded(
                       child: ElevatedButton(
                         onPressed: () async {
+                          // ✋ กันก่อนจะไปเติมเงิน: ตรวจ user
+                          final ok2 = await _ensureUserValid();
+                          if (!ok2) return;
+
                           Navigator.pop(context);
                           await Navigator.push(
                             context,
@@ -326,6 +471,10 @@ class _MainUserState extends State<MainUser> {
                   Expanded(
                     child: ElevatedButton(
                       onPressed: () async {
+                        // ✋ กันก่อนสั่งซื้อ (กันซ้ำซ้อนอีกชั้น)
+                        final ok3 = await _ensureUserValid();
+                        if (!ok3) return;
+
                         // กันกดซ้ำ
                         if (processing) return;
                         setDialogState(() => processing = true);
@@ -336,7 +485,6 @@ class _MainUserState extends State<MainUser> {
                             Navigator.pop(context, true);
                           }
                         } catch (_) {
-                          // ถ้าอยากแสดง error รายละเอียดเพิ่มได้
                           setDialogState(() => processing = false);
                         }
                       },
@@ -417,6 +565,10 @@ class _MainUserState extends State<MainUser> {
       _loadWallet();
     }
   }
+
+  // =========================
+  // UI
+  // =========================
 
   @override
   Widget build(BuildContext context) {

@@ -1,13 +1,12 @@
 import 'dart:convert';
 import 'dart:developer';
 import 'package:flutter/material.dart';
-import 'package:flutter_application_2/widgets/app_footer.dart';
-import 'package:flutter_application_2/widgets/app_header.dart';
 import 'package:http/http.dart' as http;
 
-// import model
-import '../model/response/mylotto_post_res.dart';
+import '../widgets/app_header.dart';
+import '../widgets/app_footer.dart';
 import '../config/config.dart';
+import '../model/response/mylotto_post_res.dart';
 
 class MyLottery extends StatefulWidget {
   final int userIdx;
@@ -23,11 +22,11 @@ class _MyLotteryState extends State<MyLottery> {
   @override
   void initState() {
     super.initState();
-    _future = showMylottery();
+    _future = _loadMyLottery();
   }
 
   // โหลดข้อมูลจาก API
-  Future<MylottoPostRes?> showMylottery() async {
+  Future<MylottoPostRes?> _loadMyLottery() async {
     try {
       final cfg = await Configuration.getConfig();
       final base = cfg['apiEndpoint'];
@@ -55,61 +54,122 @@ class _MyLotteryState extends State<MyLottery> {
     final screenWidth = MediaQuery.of(context).size.width;
 
     return Scaffold(
-      backgroundColor: Colors.cyan[50],
       appBar: AppHeader(userId: widget.userIdx),
-      body: Center(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              width: screenWidth * 0.9,
-              constraints: const BoxConstraints(maxWidth: 400),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: FutureBuilder<MylottoPostRes?>(
-                future: _future,
-                builder: (context, snap) {
-                  if (snap.connectionState == ConnectionState.waiting) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24.0),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
-                  if (snap.hasError) {
-                    return Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Text(
-                        "⚠ Error: ${snap.error}",
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    );
-                  }
-                  final data = snap.data;
-                  if (data == null ||
-                      data.orders == null ||
-                      data.orders!.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24.0),
-                      child: Text("ไม่พบลอตเตอรี่ที่ซื้อ"),
-                    );
-                  }
+      extendBodyBehindAppBar: true, // ให้พื้นหลังลอดใต้หัว
+      backgroundColor: const Color(0xFF9CE3F3), // โทนฟ้ารอง พกรูปไม่ทัน
 
-                  return LotteryList(orders: data.orders!);
-                },
+      body: Stack(
+        children: [
+          // 1) ไล่สีเต็มจอ (เผื่อรูปไม่เจอ/โหลดช้า)
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFF9CE3F3),
+                    Color(0xFF7FD1EC),
+                    Color(0xFF6BC6EF),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
+
+          // 2) รูปพื้นหลังเต็มจอ
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/bg (2).png',
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+
+          // 3) ไล่สีโปร่งช่วยให้อ่านง่าย
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.center,
+                    colors: [Color(0xAA55D6DD), Colors.transparent],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // 4) เนื้อหา
+          SafeArea(
+            top: false, // เราจัดชดเชยหัวเอง
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 16,
+                ),
+                child: Column(
+                  children: [
+                    const SizedBox(height: kToolbarHeight + 12), // ชดเชยหัว
+                    // กล่องเนื้อหา (สีขาวเฉพาะการ์ด)
+                    Container(
+                      width: screenWidth * 0.9,
+                      constraints: const BoxConstraints(maxWidth: 400),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black12,
+                            blurRadius: 8,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: FutureBuilder<MylottoPostRes?>(
+                        future: _future,
+                        builder: (context, snap) {
+                          if (snap.connectionState == ConnectionState.waiting) {
+                            return const Padding(
+                              padding: EdgeInsets.all(24.0),
+                              child: Center(child: CircularProgressIndicator()),
+                            );
+                          }
+                          if (snap.hasError) {
+                            return Padding(
+                              padding: const EdgeInsets.all(16.0),
+                              child: Text(
+                                "⚠ Error: ${snap.error}",
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            );
+                          }
+                          final data = snap.data;
+                          if (data == null ||
+                              data.orders == null ||
+                              data.orders!.isEmpty) {
+                            return const Padding(
+                              padding: EdgeInsets.all(24.0),
+                              child: Text("ไม่พบลอตเตอรี่ที่ซื้อ"),
+                            );
+                          }
+
+                          return LotteryList(orders: data.orders!);
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
+
       bottomNavigationBar: AppFooter(activeIndex: 1, userIdx: widget.userIdx),
     );
   }
@@ -136,7 +196,6 @@ class LotteryList extends StatelessWidget {
         ),
         const Divider(height: 1, thickness: 1, color: Colors.black12),
 
-        // แสดงรายการสลากที่ซื้อจาก orders
         ListView.builder(
           physics: const NeverScrollableScrollPhysics(),
           shrinkWrap: true,

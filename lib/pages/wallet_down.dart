@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:flutter_application_2/model/request/withdraw_post_req.dart';
 import 'package:flutter_application_2/model/response/withdraw_post_res.dart';
+import 'package:flutter_application_2/pages/login.dart'; // ➕ ใช้พาไปหน้า Login เมื่อผู้ใช้ถูกลบ
 
 class WalletDownPage extends StatefulWidget {
   final int userIdx;
@@ -25,12 +26,14 @@ class _WalletDownPageState extends State<WalletDownPage> {
   final TextEditingController amountCtl = TextEditingController(text: '0');
   String? apiUrl; // base API endpoint จาก config
   String responseText = '';
+  bool _submitting = false; // ล็อกปุ่มกันกดซ้ำ
 
   @override
   void initState() {
     super.initState();
     // โหลดค่า config
     Configuration.getConfig().then((cfg) {
+      if (!mounted) return;
       setState(() => apiUrl = cfg['apiEndpoint']); // เช่น http://10.0.2.2:3000
     });
   }
@@ -39,7 +42,126 @@ class _WalletDownPageState extends State<WalletDownPage> {
       .toStringAsFixed(0)
       .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
 
+  // =========================
+  // GUARD: กันการทำงานภายในหน้า
+  // =========================
+
+  /// ตรวจว่าผู้ใช้ยังมีอยู่จริงจาก API `/users/{id}`
+  /// - คืน true เมื่อยังใช้งานได้
+  /// - ถ้าไม่พบ/พัง จะแสดง dialog และพาไป login จากนั้นคืน false
+  Future<bool> _ensureUserValid() async {
+    try {
+      if (widget.userIdx <= 0) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      final base = apiUrl ?? (await Configuration.getConfig())['apiEndpoint'];
+      if (base == null || (base as String).isEmpty) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      final res = await http.get(Uri.parse('$base/users/${widget.userIdx}'));
+      if (res.statusCode != 200) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      if (res.body.isEmpty) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      return true;
+    } catch (_) {
+      await _forceLogoutDialog();
+      return false;
+    }
+  }
+
+  Future<void> _forceLogoutDialog() async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: false, // ต้องกด "ตกลง" เท่านั้น
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xF21F2937), // ดำทึบโปร่งเล็กน้อย
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white24, width: 1),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 20,
+                  offset: Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.white,
+                    size: 64,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'บัญชีคุณไม่มีอยู่แล้ว',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'โปรดเข้าสู่ระบบใหม่',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.white),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context); // ปิด dialog
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(builder: (_) => const Login()),
+                          (route) => false,
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text('ตกลง'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // =========================
+  // ACTION: ถอนเงิน
+  // =========================
   Future<void> _submit() async {
+    // ✋ กันก่อนทำงาน: ตรวจ user ยังอยู่ไหม
+    final ok = await _ensureUserValid();
+    if (!ok) return;
+
     final raw = amountCtl.text.trim();
     final amt = int.tryParse(raw) ?? 0;
 
@@ -56,12 +178,19 @@ class _WalletDownPageState extends State<WalletDownPage> {
       return;
     }
 
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      responseText = '';
+    });
+
     // ✅ ใช้ Request Model
     final req = WithdrawPostReq(amount: amt);
 
     try {
+      final base = apiUrl ?? (await Configuration.getConfig())['apiEndpoint'];
       final response = await http.post(
-        Uri.parse('$apiUrl/withdraw/${widget.userIdx}'),
+        Uri.parse('$base/withdraw/${widget.userIdx}'),
         headers: {"Content-Type": "application/json; charset=utf-8"},
         body: withdrawPostReqToJson(req),
       );
@@ -74,7 +203,8 @@ class _WalletDownPageState extends State<WalletDownPage> {
         final resObj = withdrawPostResFromJson(response.body);
 
         // ✅ แสดง Popup เมื่อถอนเงินสำเร็จ
-        showDialog(
+        if (!mounted) return;
+        await showDialog(
           context: context,
           barrierDismissible: false,
           builder: (BuildContext context) {
@@ -98,8 +228,9 @@ class _WalletDownPageState extends State<WalletDownPage> {
                     const SizedBox(height: 16),
                     Text(
                       resObj.message, // ✅ ใช้ข้อความจาก backend
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 22,
+                        fontSize: 20,
                         fontWeight: FontWeight.bold,
                         color: Colors.black87,
                       ),
@@ -107,26 +238,30 @@ class _WalletDownPageState extends State<WalletDownPage> {
                     const SizedBox(height: 8),
                     Text(
                       "ยอดเงินคงเหลือ: ${resObj.user.wallet} บาท", // ✅ ใช้ user.wallet
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 16,
                         color: Colors.green,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: 20),
-                    ElevatedButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        Navigator.pop(context);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          Navigator.pop(context);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.blue,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
+                        child: const Text("ตกลง"),
                       ),
-                      child: const Text("ตกลง"),
                     ),
                   ],
                 ),
@@ -134,6 +269,10 @@ class _WalletDownPageState extends State<WalletDownPage> {
             );
           },
         );
+      } else if (response.statusCode == 404) {
+        // เซิร์ฟเวอร์แจ้งไม่พบผู้ใช้ -> เด้งออก
+        await _forceLogoutDialog();
+        setState(() => responseText = 'ไม่พบผู้ใช้');
       } else {
         setState(() {
           responseText = 'ไม่สำเร็จ (${response.statusCode}) ${response.body}';
@@ -143,6 +282,8 @@ class _WalletDownPageState extends State<WalletDownPage> {
       setState(() {
         responseText = 'เกิดข้อผิดพลาด: $e';
       });
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -326,7 +467,7 @@ class _WalletDownPageState extends State<WalletDownPage> {
                               width: double.infinity,
                               height: 48,
                               child: ElevatedButton(
-                                onPressed: _submit,
+                                onPressed: _submitting ? null : _submit,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFFE0A007),
                                   foregroundColor: Colors.white,
@@ -335,13 +476,22 @@ class _WalletDownPageState extends State<WalletDownPage> {
                                   ),
                                   elevation: 0,
                                 ),
-                                child: const Text(
-                                  'ถอนเงิน',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: .2,
-                                  ),
-                                ),
+                                child: _submitting
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Text(
+                                        'ถอนเงิน',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: .2,
+                                        ),
+                                      ),
                               ),
                             ),
 

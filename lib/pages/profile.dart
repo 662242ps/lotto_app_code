@@ -180,8 +180,11 @@ class _ProfileState extends State<Profile> {
                             barrierDismissible: false,
                             builder: (BuildContext context) {
                               return Dialog(
-                                backgroundColor: const Color(
-                                  0xFF6ACACD,
+                                backgroundColor: const Color.fromRGBO(
+                                  106,
+                                  202,
+                                  205,
+                                  1,
                                 ), // ✅ สีพื้นหลัง
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(16),

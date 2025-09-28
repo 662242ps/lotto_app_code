@@ -21,7 +21,7 @@ class _MainAdminState extends State<MainAdmin> {
   final TextEditingController numberCtl = TextEditingController(text: '');
   final TextEditingController qtyCtl = TextEditingController(text: '1');
 
-  int qty = 49; // สำหรับสุ่มหลายใบ
+  int qty = 1; // จำนวนใบที่ต้องการสุ่ม
   bool _submitting = false; // สถานะปุ่มเพิ่มเลขทีละใบ
   bool _randomSubmitting = false; // สถานะปุ่มสุ่มหลายใบ
 
@@ -279,8 +279,10 @@ class _MainAdminState extends State<MainAdmin> {
                               ),
                               const SizedBox(height: 16),
 
-                              // กรอกเลข + ปุ่มเพิ่ม
+                              // กรอกเลข + ปุ่มเพิ่ม (จัดให้ตรง)
                               Row(
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.end, // สำคัญ
                                 children: [
                                   Expanded(
                                     child: Column(
@@ -324,23 +326,28 @@ class _MainAdminState extends State<MainAdmin> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
+                                  // ปุ่มเพิ่มสูง 48 ให้เสมอ TextField
                                   SizedBox(
-                                    height: 40,
-                                    child: ElevatedButton(
+                                    height: 48,
+                                    child: FilledButton.icon(
                                       onPressed: _submitting ? null : _addLotto,
-                                      style: ElevatedButton.styleFrom(
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(0, 48),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
                                         backgroundColor: const Color(
                                           0xFF8FB5E4,
                                         ),
                                         foregroundColor: Colors.white,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            10,
-                                          ),
-                                        ),
                                         elevation: 0,
                                       ),
-                                      child: _submitting
+                                      icon: _submitting
                                           ? const SizedBox(
                                               width: 16,
                                               height: 16,
@@ -348,12 +355,16 @@ class _MainAdminState extends State<MainAdmin> {
                                                 strokeWidth: 2,
                                               ),
                                             )
-                                          : const Text(
-                                              'เพิ่ม',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                              ),
+                                          : const Icon(
+                                              Icons.add_rounded,
+                                              size: 20,
                                             ),
+                                      label: Text(
+                                        _submitting ? 'กำลังเพิ่ม…' : 'เพิ่ม',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -421,7 +432,7 @@ class _MainAdminState extends State<MainAdmin> {
                                         icon: Icons.add_rounded,
                                         onTap: () {
                                           final v =
-                                              ((qty + 1).clamp(1, 99)) as int;
+                                              ((qty + 1).clamp(1, 999)) as int;
                                           setState(() {
                                             qty = v;
                                             qtyCtl.text = '$v';
@@ -433,7 +444,7 @@ class _MainAdminState extends State<MainAdmin> {
                                         icon: Icons.remove_rounded,
                                         onTap: () {
                                           final v =
-                                              ((qty - 1).clamp(1, 99)) as int;
+                                              ((qty - 1).clamp(1, 999)) as int;
                                           setState(() {
                                             qty = v;
                                             qtyCtl.text = '$v';
@@ -574,7 +585,6 @@ class _MainAdminState extends State<MainAdmin> {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  // *** ห้ามใส่ const ตรงนี้ เพราะมีค่า runtime (widget.userIdx)
                                   builder: (_) =>
                                       RewardPutPace(userIdx: widget.userIdx),
                                 ),
@@ -584,8 +594,7 @@ class _MainAdminState extends State<MainAdmin> {
                           const SizedBox(height: 12),
                           _BigActionButton(
                             label: 'รีเซ็ต',
-                            onPressed:
-                                _confirmReset, // <-- เปลี่ยนมาเรียกยืนยันก่อนรีเซ็ต
+                            onPressed: _confirmReset, // ยืนยันก่อนรีเซ็ต
                             alt: true,
                           ),
                         ],

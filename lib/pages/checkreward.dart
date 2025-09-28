@@ -9,8 +9,7 @@ import '../widgets/app_header.dart';
 // models
 import '../model/response/Reward_Rasponse.dart'; // RewardRasponse / Reward
 import '../model/response/Mylotto_Response.dart'; // MylottotResponse / Order
-// โมเดล request สำหรับ redeem (ชื่อเดิมที่ให้มาเป็น OrderRasponse)
-import '../model/request/Order_Raquest.dart';
+import '../model/request/Order_Raquest.dart'; // สำหรับ redeem
 
 class CheckReward extends StatefulWidget {
   final int userIdx;
@@ -21,14 +20,11 @@ class CheckReward extends StatefulWidget {
 }
 
 class _CheckRewardState extends State<CheckReward> {
-  bool hasResult = false; // มีการประกาศรางวัลแล้วหรือยัง
-  bool _loading = false; // โหลดผลรางวัลล่าสุดอยู่หรือไม่
-  bool _loadingMy = false; // โหลดลอตเตอรี่ของฉันอยู่หรือไม่
+  bool hasResult = false;
+  bool _loading = false;
+  bool _loadingMy = false;
 
-  // เก็บเลขรางวัลที่ดึงมา
   String? p1, p2, p3, last3, last2;
-
-  // my lotto
   List<Order> _myOrders = [];
 
   @override
@@ -55,11 +51,7 @@ class _CheckRewardState extends State<CheckReward> {
   }
 
   void _clearAll() {
-    p1 = null;
-    p2 = null;
-    p3 = null;
-    last3 = null;
-    last2 = null;
+    p1 = p2 = p3 = last3 = last2 = null;
   }
 
   void _applyRewards(RewardRasponse resp) {
@@ -95,7 +87,7 @@ class _CheckRewardState extends State<CheckReward> {
     setState(() => hasResult = anyWin);
   }
 
-  // ---------- โหลดผลรางวัลงวดล่าสุด ----------
+  // ---------- โหลดผลล่าสุด ----------
   Future<void> _loadLatest() async {
     if (_loading) return;
     setState(() => _loading = true);
@@ -109,6 +101,7 @@ class _CheckRewardState extends State<CheckReward> {
       if (res.statusCode != 200) {
         _clearAll();
         setState(() => hasResult = false);
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('โหลดผลล่าสุดไม่สำเร็จ: ${res.statusCode}')),
         );
@@ -120,6 +113,7 @@ class _CheckRewardState extends State<CheckReward> {
     } catch (e) {
       _clearAll();
       setState(() => hasResult = false);
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('ผิดพลาดขณะโหลดผลล่าสุด: $e')));
@@ -147,6 +141,7 @@ class _CheckRewardState extends State<CheckReward> {
         setState(() => _myOrders = parsed.orders ?? []);
       } else {
         setState(() => _myOrders = []);
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('โหลดลอตเตอรี่ของฉันไม่สำเร็จ: ${res.statusCode}'),
@@ -155,6 +150,7 @@ class _CheckRewardState extends State<CheckReward> {
       }
     } catch (e) {
       setState(() => _myOrders = []);
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('ผิดพลาดขณะโหลดลอตเตอรี่ของฉัน: $e')),
       );
@@ -163,12 +159,11 @@ class _CheckRewardState extends State<CheckReward> {
     }
   }
 
-  // ---------- ตรวจรางวัลรายใบ: GET /orders/check/:order_id ----------
+  // ---------- ตรวจรางวัลรายใบ ----------
   Future<void> _checkOrder({
     required int orderId,
     required String shownNumber,
   }) async {
-    // แสดง dialog กำลังตรวจ
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -192,7 +187,7 @@ class _CheckRewardState extends State<CheckReward> {
       final res = await http.get(url);
 
       if (!mounted) return;
-      Navigator.pop(context); // ปิด loading dialog
+      Navigator.pop(context); // ปิด loading
 
       if (res.statusCode != 200) {
         showDialog(
@@ -211,7 +206,6 @@ class _CheckRewardState extends State<CheckReward> {
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
 
-      // กรณี “ยังไม่ออกรางวัล”
       if (data['message'] is String &&
           (data['message'] as String).contains('ยังไม่ออกรางวัล')) {
         showDialog(
@@ -228,12 +222,10 @@ class _CheckRewardState extends State<CheckReward> {
         return;
       }
 
-      // ถูกรางวัล?
       final bool win = data['tier'] != null && data['prize'] != null;
       if (win) {
         final tier = data['tier'];
         final prize = data['prize'];
-
         showDialog(
           context: context,
           builder: (_) => CheckResultDialog(
@@ -242,7 +234,6 @@ class _CheckRewardState extends State<CheckReward> {
             tier: tier is int ? tier : int.tryParse('$tier'),
             prize: prize is int ? prize : int.tryParse('$prize'),
             onClaim: () {
-              // ปิด dialog ผลตรวจ แล้วไปกด redeem
               Navigator.pop(context);
               _redeem(orderId: orderId, shownNumber: shownNumber);
             },
@@ -264,7 +255,7 @@ class _CheckRewardState extends State<CheckReward> {
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.pop(context); // ปิด loading dialog
+      Navigator.pop(context);
       showDialog(
         context: context,
         builder: (_) => CheckResultDialog(
@@ -279,12 +270,11 @@ class _CheckRewardState extends State<CheckReward> {
     }
   }
 
-  // ---------- รับรางวัล: POST /orders/redeem ----------
+  // ---------- รับรางวัล ----------
   Future<void> _redeem({
     required int orderId,
     required String shownNumber,
   }) async {
-    // loading dialog
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -305,7 +295,7 @@ class _CheckRewardState extends State<CheckReward> {
       final base = cfg['apiEndpoint'] as String;
       final url = Uri.parse('$base/orders/redeem');
 
-      final req = OrderRaquest(orderId: orderId); // {"order_id": ...}
+      final req = OrderRaquest(orderId: orderId);
 
       final res = await http.post(
         url,
@@ -314,10 +304,9 @@ class _CheckRewardState extends State<CheckReward> {
       );
 
       if (!mounted) return;
-      Navigator.pop(context); // ปิด loading
+      Navigator.pop(context);
 
       if (res.statusCode != 200) {
-        // แสดงข้อความ error
         showDialog(
           context: context,
           builder: (_) => CheckResultDialog(
@@ -337,7 +326,6 @@ class _CheckRewardState extends State<CheckReward> {
       final tier = data['tier'];
       final wallet = data['newWallet'];
 
-      // แจ้งสำเร็จแบบสวย ๆ
       showDialog(
         context: context,
         builder: (_) => CheckResultDialog(
@@ -350,10 +338,8 @@ class _CheckRewardState extends State<CheckReward> {
         ),
       );
 
-      // รีเฟรชรายการ/สถานะ
       await _loadMyLotto();
 
-      // snackbar บอกยอดเงินใหม่ (ถ้าอยาก)
       if (wallet != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('ยอดเงินคงเหลือใหม่: $wallet บาท')),
@@ -361,7 +347,7 @@ class _CheckRewardState extends State<CheckReward> {
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.pop(context); // ปิด loading
+      Navigator.pop(context);
       showDialog(
         context: context,
         builder: (_) => CheckResultDialog(
@@ -376,7 +362,6 @@ class _CheckRewardState extends State<CheckReward> {
     }
   }
 
-  // แปลงค่าทุกชนิดให้เป็น int (รองรับ dynamic)
   int? _asInt(dynamic v) {
     if (v == null) return null;
     if (v is int) return v;
@@ -386,50 +371,94 @@ class _CheckRewardState extends State<CheckReward> {
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
+    final w = MediaQuery.of(context).size.width;
+    final h = MediaQuery.of(context).size.height;
+
+    // ความสูงของการ์ด: ล็อกอยู่กับที่ (เลื่อนเฉพาะภายในการ์ด)
+    // ปรับได้ตามดีไซน์
+    final double cardMaxWidth = 420;
+    final double cardHeight = (h - kToolbarHeight - 32).clamp(420.0, 560.0);
 
     return Scaffold(
-      backgroundColor: Colors.cyan[50],
       appBar: AppHeader(userId: widget.userIdx),
+      extendBodyBehindAppBar: true,
 
-      body: RefreshIndicator(
-        onRefresh: _refreshAll,
-        child: Center(
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  // กล่องผลรางวัล (รอผล / แสดงผล + ลอตเตอรี่ของฉันในตัว)
-                  Container(
-                    width: screenWidth * 0.9,
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.blueAccent, width: 1.5),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Colors.black12,
-                          blurRadius: 8,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 24,
-                        horizontal: 16,
-                      ),
-                      child: hasResult ? _buildResult() : _buildWaiting(),
-                    ),
-                  ),
-                ],
+      body: Stack(
+        children: [
+          // ===== พื้นหลัง (กราเดียนท์ + รูป + โอเวอร์เลย์) =====
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFF9CE3F3),
+                    Color(0xFF7FD1EC),
+                    Color(0xFF6BC6EF),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/bg (2).png',
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+            ),
+          ),
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.center,
+                    colors: [Color(0xAA55D6DD), Colors.transparent],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // ===== การ์ด “อยู่กับที่” กลางจอ (เลื่อนเฉพาะภายใน) =====
+          SafeArea(
+            child: Center(
+              child: Container(
+                width: (w * 0.9).clamp(0, cardMaxWidth),
+                height: cardHeight,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.blueAccent, width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 18,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: RefreshIndicator(
+                    onRefresh: _refreshAll,
+                    // ✅ สกอร์ลเฉพาะ “ข้างในการ์ด”
+                    child: ScrollConfiguration(
+                      behavior: const _NoGlow(),
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+                        child: hasResult ? _buildResult() : _buildWaiting(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
 
       bottomNavigationBar: AppFooter(activeIndex: 3, userIdx: widget.userIdx),
@@ -464,7 +493,7 @@ class _CheckRewardState extends State<CheckReward> {
     );
   }
 
-  // ---------- หน้าแสดงผล (รวม "ลอตเตอรี่ของฉัน" ไว้ด้านล่าง) ----------
+  // ---------- หน้าแสดงผล (เนื้อหาเยอะจะเลื่อน “ภายในการ์ด”) ----------
   Widget _buildResult() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -551,12 +580,10 @@ class _CheckRewardState extends State<CheckReward> {
             itemCount: _myOrders.length,
             itemBuilder: (context, index) {
               final o = _myOrders[index];
-              final d = o as dynamic; // ยืดหยุ่นชื่อ key
+              final d = o as dynamic;
 
-              // รองรับหลาย key และหลาย type
               final int? orderId =
                   _asInt(d.orderId) ?? _asInt(d.id) ?? _asInt(d.order_id);
-
               final shown = _pretty6(o.number);
 
               return Card(
@@ -642,15 +669,27 @@ class _CheckRewardState extends State<CheckReward> {
   }
 }
 
-/// ===== Dialog แบบใหม่ (หน้าตาตามภาพ) =====
+/// ปิดเอฟเฟกต์แสงเวลาสกรอลล์ (ไม่บังคับ แต่ทำให้ดูเรียบขึ้น)
+class _NoGlow extends ScrollBehavior {
+  const _NoGlow();
+  @override
+  Widget buildViewportChrome(
+    BuildContext context,
+    Widget child,
+    AxisDirection axisDirection,
+  ) {
+    return child;
+  }
+}
+
+/// ===== Dialog แสดงผลตรวจ =====
 class CheckResultDialog extends StatelessWidget {
-  final bool?
-  isWin; // true = ถูกรางวัล, false = ไม่ถูก, null = ข้อความกลาง/ผิดพลาด
-  final String numberShown; // เลขสำหรับโชว์ (เว้นวรรค 3-3 แล้ว)
-  final int? tier; // ชั้นรางวัล (ถ้าถูกรางวัล)
-  final int? prize; // มูลค่า (ถ้าถูกรางวัล)
-  final VoidCallback? onClaim; // กด "รับรางวัล"
-  final String? message; // ข้อความพิเศษ (ยังไม่ออกรางวัล/ผิดพลาด)
+  final bool? isWin; // true / false / null
+  final String numberShown;
+  final int? tier;
+  final int? prize;
+  final VoidCallback? onClaim;
+  final String? message;
 
   const CheckResultDialog({
     super.key,
@@ -835,7 +874,6 @@ class CheckResultDialog extends StatelessWidget {
     );
   }
 
-  // helper ฟอร์แมตเงิน
   static String _formatBaht(int n) {
     final s = n.toString();
     final buf = StringBuffer();

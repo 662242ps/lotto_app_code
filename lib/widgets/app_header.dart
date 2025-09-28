@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/config.dart'; // Configuration.getConfig()
-import '../pages/login.dart'; // <-- ใช้กับปุ่ม Logout (ปรับ path ให้ตรงโปรเจกต์)
+import '../pages/login.dart'; // ปรับ path ให้ตรงโปรเจกต์ของคุณ
 
 /// ข้อมูลที่จำเป็นสำหรับ Header
 class _UserHeaderData {
   final String role; // 'user' หรือ 'admin'
-  final String wallet; // string เพื่อโชว์ใน badge
+  final String wallet; // โชว์กระเป๋าสำหรับ user
   _UserHeaderData({required this.role, required this.wallet});
 }
 
@@ -36,11 +36,103 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
     return _UserHeaderData(role: role, wallet: wallet);
   }
 
+  Future<void> _showLogoutDialog(BuildContext context) async {
+    await showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent, // โปร่งใส
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: Container(
+            // ===== กรอบพื้นหลังแจ้งเตือน =====
+            decoration: BoxDecoration(
+              color: const Color.fromARGB(239, 126, 227, 255),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white24, width: 1),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 20,
+                  offset: Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.white,
+                    size: 64,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'คำเตือน',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'คุณตกลงที่จะออกจากระบบหรือไม่?',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.white),
+                  ),
+                  const SizedBox(height: 24),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: Colors.black,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text("ไม่"),
+                      ),
+                      ElevatedButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          Navigator.pushAndRemoveUntil(
+                            context,
+                            MaterialPageRoute(builder: (_) => const Login()),
+                            (route) => false,
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.redAccent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text("ใช่"),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppBar(
-      backgroundColor: const Color(0xFF55D6DD),
+      backgroundColor: Colors.transparent, // ทำหัวโปร่งใส
       elevation: 0,
+      scrolledUnderElevation: 0,
       titleSpacing: 16,
       title: FutureBuilder<_UserHeaderData>(
         future: _loadUser(),
@@ -48,8 +140,8 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
           // ระหว่างโหลด
           if (snap.connectionState == ConnectionState.waiting) {
             return Row(
-              children: [
-                const Text(
+              children: const [
+                Text(
                   'LOTTERY',
                   style: TextStyle(
                     fontSize: 26,
@@ -58,18 +150,17 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                     letterSpacing: 1.2,
                   ),
                 ),
-                const Spacer(),
-                Container(
+                Spacer(),
+                SizedBox(
                   height: 22,
                   width: 22,
-                  margin: const EdgeInsets.only(right: 6),
-                  child: const CircularProgressIndicator(strokeWidth: 2),
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               ],
             );
           }
 
-          // โหลดพลาด: fallback เป็นหัวแบบผู้ใช้ธรรมดา (ไม่ให้แอพพัง)
+          // โหลดพลาด: fallback เป็นหัวเรียบ ๆ
           if (snap.hasError || !snap.hasData) {
             return Row(
               children: const [
@@ -90,7 +181,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
           final data = snap.data!;
           final isAdmin = data.role == 'admin';
 
-          // --- แบบ admin ---
+          // --- admin: แสดงปุ่ม logout + dialog ---
           if (isAdmin) {
             return Row(
               children: [
@@ -105,22 +196,15 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                 ),
                 const Spacer(),
                 IconButton(
-                  onPressed: () {
-                    // ออกจากระบบ -> ไปหน้า Login และล้าง stack
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(builder: (_) => const Login()),
-                      (route) => false,
-                    );
-                  },
-                  icon: const Icon(Icons.logout_rounded, color: Colors.white),
                   tooltip: 'ออกจากระบบ',
+                  onPressed: () => _showLogoutDialog(context),
+                  icon: const Icon(Icons.logout_rounded, color: Colors.white),
                 ),
               ],
             );
           }
 
-          // --- แบบ user เดิม (โชว์ wallet) ---
+          // --- user: แสดงยอด wallet ---
           return Row(
             children: [
               const Text(

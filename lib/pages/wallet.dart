@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:flutter_application_2/widgets/app_footer.dart';
 import 'package:flutter_application_2/pages/wallet_up.dart';
 import 'package:flutter_application_2/pages/wallet_down.dart';
+import 'package:flutter_application_2/pages/login.dart'; // ➕ ใช้พาไปหน้า Login
 import '../config/config.dart';
 // ปรับ path ให้ตรงกับไฟล์โมเดลกระเป๋าของคุณ
 import '../model/response/wallet_get_request.dart';
@@ -34,7 +35,6 @@ class _WalletPageState extends State<WalletPage> {
     if (s == null || s.isEmpty) return '…';
     final v = double.tryParse(s);
     if (v == null) return s;
-    // แสดงแบบจำนวนเต็มใส่คอมม่า (หรือจะใช้ทศนิยมก็ได้)
     return _fmtInt(v);
   }
 
@@ -43,22 +43,143 @@ class _WalletPageState extends State<WalletPage> {
     return v ?? 0;
   }
 
-  // โหลด wallet จริง
+  // =========================
+  // GUARD: กันการทำงานภายในหน้า
+  // =========================
+
+  /// ตรวจว่าผู้ใช้ยังมีอยู่จริงจาก API `/users/{id}`
+  /// - คืน true เมื่อยังใช้งานได้
+  /// - ถ้าไม่พบ/พัง จะแสดง dialog และพาไป login จากนั้นคืน false
+  Future<bool> _ensureUserValid() async {
+    try {
+      if (widget.userIdx <= 0) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      final cfg = await Configuration.getConfig();
+      final base = (cfg['apiEndpoint'] ?? '').toString();
+      if (base.isEmpty) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      final url = Uri.parse('$base/users/${widget.userIdx}');
+      final res = await http.get(url);
+
+      if (res.statusCode != 200) {
+        await _forceLogoutDialog();
+        return false;
+      }
+
+      final data = jsonDecode(res.body);
+      if (data == null || (data is! Map) || data['user_id'] == null) {
+        await _forceLogoutDialog();
+        return false;
+      }
+      return true;
+    } catch (_) {
+      await _forceLogoutDialog();
+      return false;
+    }
+  }
+
+  Future<void> _forceLogoutDialog() async {
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: false, // ต้องกด "ตกลง" เท่านั้น
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xF21F2937), // ดำทึบโปร่งเล็กน้อย
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white24, width: 1),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 20,
+                  offset: Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.white,
+                    size: 64,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'บัญชีคุณไม่มีอยู่แล้ว',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'โปรดเข้าสู่ระบบใหม่',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16, color: Colors.white),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context); // ปิด dialog
+                        Navigator.pushAndRemoveUntil(
+                          context,
+                          MaterialPageRoute(builder: (_) => const Login()),
+                          (route) => false,
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text('ตกลง'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // =========================
+  // โหลด wallet จริง (ถ้าล้มเหลวเพราะไม่พบผู้ใช้ → เด้ง logout)
+  // =========================
   Future<void> _loadWallet() async {
     final cfg = await Configuration.getConfig();
     final base = cfg['apiEndpoint'];
-
-    // ถ้าคุณมีเส้นเฉพาะ wallet ให้ใช้: final url = '$base/wallet/${widget.userIdx}';
     final url = '$base/users/${widget.userIdx}';
 
     setState(() {
-      _walletFuture = http.get(Uri.parse(url)).then((res) {
+      _walletFuture = http.get(Uri.parse(url)).then((res) async {
         if (res.statusCode != 200) {
+          // ถ้าผู้ใช้ไม่อยู่แล้ว ให้เด้งออก
+          await _forceLogoutDialog();
           throw Exception('โหลด wallet ไม่สำเร็จ (${res.statusCode})');
         }
         final data = jsonDecode(res.body);
-
-        // map เฉพาะ 2 ฟิลด์ที่โมเดลต้องการ
+        if (data == null || (data is! Map) || data['user_id'] == null) {
+          await _forceLogoutDialog();
+          throw Exception('ไม่พบข้อมูลผู้ใช้');
+        }
         _wallet = WalletGetRequest(
           userId: data['user_id'] ?? widget.userIdx,
           wallet: (data['wallet'] ?? '').toString(),
@@ -68,31 +189,38 @@ class _WalletPageState extends State<WalletPage> {
     });
   }
 
-  // ---------- navigation ----------
-  void _onTopup() {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute(
-            builder: (_) => WalletUpPage(
-              userIdx: widget.userIdx,
-              balance: _walletAsNum().toDouble(), // ส่งยอดปัจจุบันจริง
-            ),
-          ),
-        )
-        .then((_) => _loadWallet()); // กลับมาหน้านี้แล้วรีเฟรช
+  // ---------- navigation (guard ก่อนทุกครั้ง) ----------
+  Future<void> _onTopup() async {
+    final ok = await _ensureUserValid();
+    if (!ok) return;
+
+    // ไปหน้าเติมเงิน
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WalletUpPage(
+          userIdx: widget.userIdx,
+          balance: _walletAsNum().toDouble(), // ส่งยอดปัจจุบันจริง
+        ),
+      ),
+    );
+    _loadWallet(); // กลับมาแล้วรีเฟรช
   }
 
-  void _onWithdraw() {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute(
-            builder: (_) => WalletDownPage(
-              userIdx: widget.userIdx,
-              balance: _walletAsNum().toDouble(),
-            ),
-          ),
-        )
-        .then((_) => _loadWallet());
+  Future<void> _onWithdraw() async {
+    final ok = await _ensureUserValid();
+    if (!ok) return;
+
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WalletDownPage(
+          userIdx: widget.userIdx,
+          balance: _walletAsNum().toDouble(),
+        ),
+      ),
+    );
+    _loadWallet();
   }
 
   @override
@@ -146,6 +274,7 @@ class _WalletPageState extends State<WalletPage> {
                           );
                         }
                         if (snap.hasError) {
+                          // หมายเหตุ: กรณี user หายไป เราเด้ง dialog แล้ว
                           return Padding(
                             padding: const EdgeInsets.only(top: 40),
                             child: Column(
@@ -307,13 +436,15 @@ class _WalletPageState extends State<WalletPage> {
                                     _ActionIcon(
                                       icon: Icons.add_card_rounded,
                                       label: 'เติมเงิน',
-                                      onTap: _onTopup,
+                                      onTap:
+                                          _onTopup, // 👈 จะ guard ก่อนทุกครั้ง
                                     ),
                                     _ActionIcon(
                                       icon:
                                           Icons.account_balance_wallet_outlined,
                                       label: 'ถอนเงิน',
-                                      onTap: _onWithdraw,
+                                      onTap:
+                                          _onWithdraw, // 👈 จะ guard ก่อนทุกครั้ง
                                     ),
                                   ],
                                 ),

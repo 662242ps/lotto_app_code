@@ -1,18 +1,39 @@
+import 'dart:developer';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_application_2/config/config.dart';
 import 'package:flutter_application_2/widgets/app_footer.dart';
+import 'package:http/http.dart' as http;
 
-class WithdrawPage extends StatefulWidget {
+import 'package:flutter_application_2/model/request/withdraw_post_req.dart';
+import 'package:flutter_application_2/model/response/withdraw_post_res.dart';
+
+class WalletDownPage extends StatefulWidget {
   final int userIdx;
   final double balance; // ยอดปัจจุบัน (โชว์ในการ์ด/ใช้ตรวจสิทธิ์)
-  const WithdrawPage({super.key, required this.userIdx, required this.balance});
+  const WalletDownPage({
+    super.key,
+    required this.userIdx,
+    required this.balance,
+  });
 
   @override
-  State<WithdrawPage> createState() => _WithdrawPageState();
+  State<WalletDownPage> createState() => _WalletDownPageState();
 }
 
-class _WithdrawPageState extends State<WithdrawPage> {
-  final TextEditingController amountCtl = TextEditingController(text: '100');
+class _WalletDownPageState extends State<WalletDownPage> {
+  final TextEditingController amountCtl = TextEditingController(text: '0');
+  String? apiUrl; // base API endpoint จาก config
+  String responseText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // โหลดค่า config
+    Configuration.getConfig().then((cfg) {
+      setState(() => apiUrl = cfg['apiEndpoint']); // เช่น http://10.0.2.2:3000
+    });
+  }
 
   String _fmt(num n) => n
       .toStringAsFixed(0)
@@ -20,7 +41,8 @@ class _WithdrawPageState extends State<WithdrawPage> {
 
   Future<void> _submit() async {
     final raw = amountCtl.text.trim();
-    final amt = double.tryParse(raw) ?? 0;
+    final amt = int.tryParse(raw) ?? 0;
+
     if (amt <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('กรุณากรอกจำนวนเงินให้ถูกต้อง')),
@@ -34,11 +56,94 @@ class _WithdrawPageState extends State<WithdrawPage> {
       return;
     }
 
-    // TODO: เรียก API ถอนเงินจริงที่นี่ เช่น POST /wallet/withdraw {amount}
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('ถอนเงินสำเร็จ -${_fmt(amt)} บาท')));
-    Navigator.pop(context);
+    // ✅ ใช้ Request Model
+    final req = WithdrawPostReq(amount: amt);
+
+    try {
+      final response = await http.post(
+        Uri.parse('$apiUrl/withdraw/${widget.userIdx}'),
+        headers: {"Content-Type": "application/json; charset=utf-8"},
+        body: withdrawPostReqToJson(req),
+      );
+
+      log('Response status: ${response.statusCode}');
+      log('Response body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        // ✅ parse response JSON -> WithdrawPostRes
+        final resObj = withdrawPostResFromJson(response.body);
+
+        // ✅ แสดง Popup เมื่อถอนเงินสำเร็จ
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext context) {
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(20),
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.lightBlue[50],
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                      size: 80,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      resObj.message, // ✅ ใช้ข้อความจาก backend
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "ยอดเงินคงเหลือ: ${resObj.user.wallet} บาท", // ✅ ใช้ user.wallet
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Colors.green,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        Navigator.pop(context);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blue,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text("ตกลง"),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      } else {
+        setState(() {
+          responseText = 'ไม่สำเร็จ (${response.statusCode}) ${response.body}';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        responseText = 'เกิดข้อผิดพลาด: $e';
+      });
+    }
   }
 
   @override
@@ -239,6 +344,14 @@ class _WithdrawPageState extends State<WithdrawPage> {
                                 ),
                               ),
                             ),
+
+                            if (responseText.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                responseText,
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            ],
                           ],
                         ),
                       ),

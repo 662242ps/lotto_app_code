@@ -1,18 +1,34 @@
+import 'dart:developer';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_application_2/config/config.dart';
 import 'package:flutter_application_2/widgets/app_footer.dart';
+import 'package:http/http.dart' as http;
 
-class TopUpPage extends StatefulWidget {
+import 'package:flutter_application_2/model/request/deposit_post_req.dart';
+import 'package:flutter_application_2/model/response/deposit_post_res.dart';
+
+class WalletUpPage extends StatefulWidget {
   final int userIdx;
   final double balance; // ยอดปัจจุบัน (โชว์ในการ์ด)
-  const TopUpPage({super.key, required this.userIdx, required this.balance});
+  const WalletUpPage({super.key, required this.userIdx, required this.balance});
 
   @override
-  State<TopUpPage> createState() => _TopUpPageState();
+  State<WalletUpPage> createState() => _WalletUpPageState();
 }
 
-class _TopUpPageState extends State<TopUpPage> {
+class _WalletUpPageState extends State<WalletUpPage> {
   final TextEditingController amountCtl = TextEditingController(text: '500');
+  String? apiUrl; // base API endpoint จาก config
+  String responseText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    Configuration.getConfig().then((cfg) {
+      setState(() => apiUrl = cfg['apiEndpoint']);
+    });
+  }
 
   String _fmt(num n) => n
       .toStringAsFixed(0)
@@ -20,7 +36,8 @@ class _TopUpPageState extends State<TopUpPage> {
 
   Future<void> _submit() async {
     final raw = amountCtl.text.trim();
-    final amt = double.tryParse(raw) ?? 0;
+    final amt = int.tryParse(raw) ?? 0;
+
     if (amt <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('กรุณากรอกจำนวนเงินให้ถูกต้อง')),
@@ -28,12 +45,94 @@ class _TopUpPageState extends State<TopUpPage> {
       return;
     }
 
-    // TODO: เรียก API เติมเงินจริงที่นี่ เช่น POST /wallet/topup {amount}
-    // success demo:
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('เติมเงินสำเร็จ +${_fmt(amt)} บาท')));
-    Navigator.pop(context); // กลับไปหน้า Wallet
+    // ✅ ใช้ Request Model
+    final req = DepositPostReq(amount: amt);
+
+    try {
+      final response = await http.post(
+        Uri.parse('$apiUrl/deposit/${widget.userIdx}'),
+        headers: {"Content-Type": "application/json; charset=utf-8"},
+        body: depositPostReqToJson(req), // ✅ ส่ง DepositPostReq ไป
+      );
+
+      log('Response status: ${response.statusCode}');
+      log('Response body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        // ✅ แปลง Response JSON -> DepositPostRes
+        final resObj = depositPostResFromJson(response.body);
+
+        // ✅ แสดง Popup เมื่อเติมเงินสำเร็จ
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext context) {
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(20),
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.lightBlue[50],
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.check_circle,
+                      color: Colors.green,
+                      size: 80,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      resObj.message, // ✅ ใช้ message จาก response
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "ยอดเงินคงเหลือ: ${resObj.user.wallet} บาท", // ✅ ใช้ user.wallet จาก response
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Colors.green,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        Navigator.pop(context);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blue,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text("ตกลง"),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      } else {
+        setState(() {
+          responseText = 'ไม่สำเร็จ (${response.statusCode}) ${response.body}';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        responseText = 'เกิดข้อผิดพลาด: $e';
+      });
+    }
   }
 
   @override
@@ -103,19 +202,6 @@ class _TopUpPageState extends State<TopUpPage> {
                         ),
                         child: Column(
                           children: [
-                            // โลโก้ด้านบน
-                            Image.asset(
-                              'assets/images/lottery_logo.png',
-                              height: 88,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                Icons.confirmation_number_rounded,
-                                size: 64,
-                                color: Color(0xFF3AA7C3),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-
                             // การ์ดวอลเล็ตเล็ก
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -165,21 +251,7 @@ class _TopUpPageState extends State<TopUpPage> {
                                 ],
                               ),
                             ),
-
                             const SizedBox(height: 22),
-
-                            // label
-                            const Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                'จำนวนเงินที่จะเติม',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF3A3A3A),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
 
                             // ช่องกรอกจำนวน
                             TextField(
@@ -201,19 +273,9 @@ class _TopUpPageState extends State<TopUpPage> {
                                 ),
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(
-                                    color: Color(0xFFE0E0E0),
-                                  ),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide: const BorderSide(
-                                    color: Color(0xFFE0E0E0),
-                                  ),
                                 ),
                               ),
                             ),
-
                             const SizedBox(height: 24),
 
                             // ปุ่มเติมเงิน
@@ -239,6 +301,14 @@ class _TopUpPageState extends State<TopUpPage> {
                                 ),
                               ),
                             ),
+
+                            if (responseText.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                responseText,
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            ],
                           ],
                         ),
                       ),

@@ -1,7 +1,13 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-// TODO: แก้ path ให้ตรงกับโปรเจกต์ของคุณ
-import 'package:flutter_application_2/pages/login.dart';
+import 'package:flutter_application_2/model/request/resetRequest.dart';
+import 'package:http/http.dart' as http;
+
+import '../config/config.dart'; // ใช้ Configuration.getConfig()
+import '../model/response/Lotto_response.dart';
+import '../widgets/app_header.dart';
+import 'reward_put.dart'; // หน้าออกรางวัล
 
 class MainAdmin extends StatefulWidget {
   final int userIdx;
@@ -12,42 +18,182 @@ class MainAdmin extends StatefulWidget {
 }
 
 class _MainAdminState extends State<MainAdmin> {
-  final TextEditingController numberCtl = TextEditingController(text: '123454');
+  final TextEditingController numberCtl = TextEditingController(text: '');
+  final TextEditingController qtyCtl = TextEditingController(text: '1');
 
-  int qty = 49;
-  final int minQty = 1;
-  final int maxQty = 99;
+  int qty = 49; // สำหรับสุ่มหลายใบ
+  bool _submitting = false; // สถานะปุ่มเพิ่มเลขทีละใบ
+  bool _randomSubmitting = false; // สถานะปุ่มสุ่มหลายใบ
 
-  // 8 ชุดเลขแสดงในกริด
-  List<String> sets = List.generate(8, (_) => '123454');
+  Future<List<LottoResponse>>? _future;
 
-  // แปลงเลข 6 หลักให้มีสเปซตรงกลางแบบ "123 456"
+  @override
+  void initState() {
+    super.initState();
+    _loadLotto();
+  }
+
+  void _loadLotto() {
+    setState(() {
+      _future = _fetchLotto();
+    });
+  }
+
+  /// โหลด /lotto และรองรับผลลัพธ์ทั้งสองรูปแบบ:
+  /// 1) { message, reward_id, total, lotto: [...] }
+  /// 2) [ {...}, {...} ]
+  Future<List<LottoResponse>> _fetchLotto() async {
+    final cfg = await Configuration.getConfig();
+    final base = cfg['apiEndpoint'];
+    final url = Uri.parse('$base/lotto');
+
+    final res = await http.get(url);
+    if (res.statusCode != 200) {
+      throw Exception('โหลด /lotto ไม่สำเร็จ (${res.statusCode})');
+    }
+
+    final body = jsonDecode(res.body);
+
+    List<dynamic> raw;
+    if (body is Map && body.containsKey('lotto')) {
+      raw = body['lotto'] as List;
+    } else if (body is List) {
+      raw = body;
+    } else {
+      throw Exception('รูปแบบข้อมูล /lotto ไม่ถูกต้อง');
+    }
+
+    return raw.map((e) => LottoResponse.fromJson(e)).toList();
+  }
+
+  // ============== POST /lotto (เพิ่มเลขเดี่ยวจาก numberCtl) ==============
+  Future<void> _addLotto() async {
+    final raw = numberCtl.text.trim();
+
+    if (raw.isEmpty || !RegExp(r'^\d{6}$').hasMatch(raw)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('กรุณากรอกเลขลอตเตอรี่ 6 หลักให้ถูกต้อง')),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      final cfg = await Configuration.getConfig();
+      final base = cfg['apiEndpoint'];
+      final url = Uri.parse('$base/lotto');
+
+      // แบ็กเอนด์ใหม่ต้องการ id (admin) ด้วย
+      final body = jsonEncode({
+        'id': widget.userIdx,
+        'number': raw,
+        'price': 80,
+        'status': 'ยังไม่ถูกซื้อ',
+      });
+
+      final res = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: body,
+      );
+
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('เพิ่มลอตเตอรี่สำเร็จ')));
+        numberCtl.clear();
+        _loadLotto();
+      } else {
+        if (!mounted) return;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('เพิ่มไม่สำเร็จ: ${res.body}')));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เชื่อมต่อไม่ได้: $e')));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+  // ========================================================================
+
+  // ---- helpers ----
   String pretty(String six) {
     final s = six.padLeft(6, '0').substring(0, 6);
     return '${s.substring(0, 3)} ${s.substring(3)}';
   }
 
-  // สุ่มเลข 6 หลัก
   String randomSix() => Random().nextInt(1000000).toString().padLeft(6, '0');
 
-  void randomize() {
-    setState(() {
-      final base = numberCtl.text.trim();
-      if (base.isNotEmpty && RegExp(r'^\d{1,6}$').hasMatch(base)) {
-        sets = List.generate(8, (_) => base.padLeft(6, '0').substring(0, 6));
-      } else {
-        sets = List.generate(8, (_) => randomSix());
-      }
-    });
+  int _parseQty(String s) {
+    final n = int.tryParse(s) ?? qty;
+    return (n.clamp(1, 99)) as int; // cast ให้เป็น int ชัดเจน
   }
 
-  void resetAll() {
-    setState(() {
-      numberCtl.text = '123454';
-      qty = 49;
-      sets = List.generate(8, (_) => '123454');
-    });
+  Future<bool> _postOneLotto(String number) async {
+    final cfg = await Configuration.getConfig();
+    final base = cfg['apiEndpoint'];
+    final url = Uri.parse('$base/lotto');
+
+    final res = await http.post(
+      url,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'id': widget.userIdx, // ส่ง id แอดมินตามสเปกใหม่
+        'number': number,
+        'price': 80,
+        'status': 'ยังไม่ถูกซื้อ',
+      }),
+    );
+    return res.statusCode == 200 || res.statusCode == 201;
   }
+
+  // ============== สุ่มเลขหลายใบแล้ว POST ทีละหมายเลข ==============
+  Future<void> _randomInsertMany() async {
+    final count = _parseQty(qtyCtl.text);
+    setState(() {
+      qty = count;
+      _randomSubmitting = true;
+    });
+
+    try {
+      // สุ่มเลขไม่ซ้ำตามจำนวน
+      final setNums = <String>{};
+      while (setNums.length < count) {
+        setNums.add(randomSix());
+      }
+
+      int ok = 0, fail = 0;
+      for (final num in setNums) {
+        final success = await _postOneLotto(num);
+        if (success) {
+          ok++;
+        } else {
+          fail++;
+        }
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('สุ่มเพิ่มสำเร็จ: $ok ใบ / ไม่สำเร็จ: $fail ใบ'),
+        ),
+      );
+      _loadLotto();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('ผิดพลาด: $e')));
+    } finally {
+      if (mounted) setState(() => _randomSubmitting = false);
+    }
+  }
+  // ========================================================================
 
   @override
   Widget build(BuildContext context) {
@@ -55,267 +201,476 @@ class _MainAdminState extends State<MainAdmin> {
 
     return Scaffold(
       body: SafeArea(
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF9CE3F3), Color(0xFF7FD1EC), Color(0xFF6BC6EF)],
-            ),
-          ),
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Header
-                  Row(
-                    children: [
-                      const Text(
-                        'LOTTERY',
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () {
-                          // ออกจากระบบ -> ไปหน้า Login และล้าง stack
-                          Navigator.pushAndRemoveUntil(
-                            context,
-                            MaterialPageRoute(builder: (_) => const Login()),
-                            (route) => false,
-                          );
-                        },
-                        icon: const Icon(
-                          Icons.logout_rounded,
-                          color: Colors.white,
-                        ),
-                      ),
+        child: Stack(
+          children: [
+            // BG ไล่สี
+            SizedBox.expand(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0xFF9CE3F3),
+                      Color(0xFF7FD1EC),
+                      Color(0xFF6BC6EF),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6.0),
-                    child: Text(
-                      'ยินดีต้อนรับ Admin',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+
+            // เนื้อหา
+            SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header
+                    AppHeader(userId: widget.userIdx),
+
+                    const SizedBox(height: 16),
+                    const Center(
+                      child: Text(
+                        'ยินดีต้อนรับ Admin',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
 
-                  // Card กลาง
-                  Center(
-                    child: Container(
-                      width: w < 420 ? w - 24 : 420,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x33000000),
-                            blurRadius: 18,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          const Text(
-                            'ลอตเตอรี่',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF333333),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // ช่องกรอกเลข
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'เพิ่มหมายเลขลอตเตอรี่',
-                              style: TextStyle(
-                                color: Color(0xFF666666),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: numberCtl,
-                            keyboardType: TextInputType.number,
-                            maxLength: 6,
-                            decoration: InputDecoration(
-                              counterText: '',
-                              filled: true,
-                              fillColor: const Color(0xFFF3F6FA),
-                              hintText: '123454',
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                  color: Color(0xFFE3E8EF),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-
-                          // แถวไอคอน + ตัวเลข + ปุ่ม +/- + ปุ่มสุ่ม
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Padding(
-                                padding: EdgeInsets.only(right: 8.0),
-                                child: Icon(
-                                  Icons.casino_rounded,
-                                  size: 42,
-                                  color: Color(0xFF1769AA),
-                                ),
-                              ),
-
-                              // ตัวเลข qty ตรงกลาง
-                              Expanded(
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      '$qty',
-                                      style: const TextStyle(
-                                        fontSize: 28,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF333333),
-                                      ),
-                                    ),
-                                    Container(
-                                      height: 2,
-                                      width: 70,
-                                      color: const Color(0xFFB0BEC5),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              // ปุ่ม + -
-                              Row(
-                                children: [
-                                  _RoundIconButton(
-                                    icon: Icons.add,
-                                    onTap: () {
-                                      setState(() {
-                                        if (qty < maxQty) qty++;
-                                      });
-                                    },
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _RoundIconButton(
-                                    icon: Icons.remove,
-                                    onTap: () {
-                                      setState(() {
-                                        if (qty > minQty) qty--;
-                                      });
-                                    },
-                                  ),
-                                ],
+                    // การ์ดหลัก
+                    Center(
+                      child: MediaQuery(
+                        data: MediaQuery.of(
+                          context,
+                        ).copyWith(textScaler: const TextScaler.linear(1.0)),
+                        child: Container(
+                          width: w.clamp(0, 420),
+                          padding: const EdgeInsets.fromLTRB(18, 20, 18, 20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 18,
+                                offset: Offset(0, 8),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
-
-                          // ปุ่มสุ่มเลข
-                          SizedBox(
-                            width: 120,
-                            height: 38,
-                            child: ElevatedButton(
-                              onPressed: randomize,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF8FB5E4),
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              const Text(
+                                'ลอตเตอรี่',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF111111),
                                 ),
-                                elevation: 0,
                               ),
-                              child: const Text(
-                                'สุ่มเลข',
-                                style: TextStyle(fontWeight: FontWeight.w700),
+                              const SizedBox(height: 16),
+
+                              // กรอกเลข + ปุ่มเพิ่ม
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'เพิ่มหมายเลขลอตเตอรี่',
+                                          style: TextStyle(
+                                            color: Color(0xFF666666),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        TextField(
+                                          controller: numberCtl,
+                                          keyboardType: TextInputType.number,
+                                          maxLength: 6,
+                                          decoration: InputDecoration(
+                                            counterText: '',
+                                            isDense: true,
+                                            filled: true,
+                                            fillColor: const Color(0xFFF3F6FA),
+                                            hintText: 'กรอกเลข 6 หลัก',
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 14,
+                                                  vertical: 12,
+                                                ),
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              borderSide: const BorderSide(
+                                                color: Color(0xFFE3E8EF),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    height: 40,
+                                    child: ElevatedButton(
+                                      onPressed: _submitting ? null : _addLotto,
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(
+                                          0xFF8FB5E4,
+                                        ),
+                                        foregroundColor: Colors.white,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                        elevation: 0,
+                                      ),
+                                      child: _submitting
+                                          ? const SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Text(
+                                              'เพิ่ม',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
+
+                              const SizedBox(height: 14),
+
+                              // ตัวนับ + ช่องพิมพ์จำนวน + ปุ่ม +/-
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    height: 48,
+                                    width: 48,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE6F2FF),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Icon(
+                                      Icons.casino_rounded,
+                                      color: Color(0xFF1769AA),
+                                      size: 28,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 16),
+
+                                  // ช่องพิมพ์จำนวน
+                                  SizedBox(
+                                    width: 120,
+                                    child: TextField(
+                                      controller: qtyCtl,
+                                      keyboardType: TextInputType.number,
+                                      textAlign: TextAlign.center,
+                                      onChanged: (s) {
+                                        final v = _parseQty(s);
+                                        if (v != qty) setState(() => qty = v);
+                                      },
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 10,
+                                            ),
+                                        hintText: 'จำนวน',
+                                        filled: true,
+                                        fillColor: const Color(0xFFF3F6FA),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          borderSide: const BorderSide(
+                                            color: Color(0xFFE3E8EF),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+
+                                  Column(
+                                    children: [
+                                      _RoundIconButton(
+                                        icon: Icons.add_rounded,
+                                        onTap: () {
+                                          final v =
+                                              ((qty + 1).clamp(1, 99)) as int;
+                                          setState(() {
+                                            qty = v;
+                                            qtyCtl.text = '$v';
+                                          });
+                                        },
+                                      ),
+                                      const SizedBox(height: 10),
+                                      _RoundIconButton(
+                                        icon: Icons.remove_rounded,
+                                        onTap: () {
+                                          final v =
+                                              ((qty - 1).clamp(1, 99)) as int;
+                                          setState(() {
+                                            qty = v;
+                                            qtyCtl.text = '$v';
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              // ปุ่มสุ่มเลขตาม qty
+                              SizedBox(
+                                height: 40,
+                                child: FilledButton(
+                                  onPressed: _randomSubmitting
+                                      ? null
+                                      : _randomInsertMany,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF8FB5E4),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  child: _randomSubmitting
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'สุ่มเลข',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                ),
+                              ),
+
+                              const SizedBox(height: 16),
+
+                              // กริดจาก API /lotto (แสดงทั้งหมด)
+                              FutureBuilder<List<LottoResponse>>(
+                                future: _future,
+                                builder: (context, snap) {
+                                  if (snap.connectionState ==
+                                      ConnectionState.waiting) {
+                                    return const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: 24,
+                                      ),
+                                      child: Center(
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    );
+                                  }
+                                  if (snap.hasError) {
+                                    return Column(
+                                      children: [
+                                        Text(
+                                          'โหลดข้อมูลไม่สำเร็จ: ${snap.error}',
+                                          style: const TextStyle(
+                                            color: Colors.red,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        OutlinedButton.icon(
+                                          onPressed: _loadLotto,
+                                          icon: const Icon(Icons.refresh),
+                                          label: const Text('ลองใหม่'),
+                                        ),
+                                      ],
+                                    );
+                                  }
+
+                                  final list =
+                                      snap.data ?? const <LottoResponse>[];
+                                  if (list.isEmpty) {
+                                    return const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: 16,
+                                      ),
+                                      child: Text(
+                                        'ไม่พบรายการ',
+                                        style: TextStyle(color: Colors.black54),
+                                      ),
+                                    );
+                                  }
+
+                                  final screenW = MediaQuery.of(
+                                    context,
+                                  ).size.width;
+                                  final crossAxisCount = screenW >= 900
+                                      ? 4
+                                      : (screenW >= 640 ? 3 : 2);
+
+                                  return GridView.builder(
+                                    shrinkWrap: true,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: crossAxisCount,
+                                          mainAxisSpacing: 10,
+                                          crossAxisSpacing: 10,
+                                          childAspectRatio: 3.0,
+                                        ),
+                                    itemCount: list.length,
+                                    itemBuilder: (_, i) {
+                                      final it = list[i];
+                                      return _NumberTile(
+                                        index: i + 1,
+                                        number: pretty(it.number),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 16),
+                        ),
+                      ),
+                    ),
 
-                          // Grid ชุดเลข 8 ชุด (2 คอลัมน์)
-                          GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  mainAxisSpacing: 10,
-                                  crossAxisSpacing: 10,
-                                  childAspectRatio: 3.8,
+                    const SizedBox(height: 18),
+
+                    // ปุ่มใหญ่ล่าง
+                    Center(
+                      child: Column(
+                        children: [
+                          _BigActionButton(
+                            label: 'ออกรางวัล',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  // *** ห้ามใส่ const ตรงนี้ เพราะมีค่า runtime (widget.userIdx)
+                                  builder: (_) =>
+                                      RewardPutPace(userIdx: widget.userIdx),
                                 ),
-                            itemCount: sets.length,
-                            itemBuilder: (_, i) {
-                              return _NumberTile(
-                                index: i + 1,
-                                number: pretty(sets[i]),
                               );
                             },
+                          ),
+                          const SizedBox(height: 12),
+                          _BigActionButton(
+                            label: 'รีเซ็ต',
+                            onPressed:
+                                _confirmReset, // <-- เปลี่ยนมาเรียกยืนยันก่อนรีเซ็ต
+                            alt: true,
                           ),
                         ],
                       ),
                     ),
-                  ),
-
-                  const SizedBox(height: 18),
-
-                  // ปุ่มด้านล่าง 2 ปุ่ม
-                  Center(
-                    child: Column(
-                      children: [
-                        _BigActionButton(
-                          label: 'ออกรางวัล',
-                          onPressed: () {
-                            // TODO: ใส่ลอจิกออกรางวัล
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        _BigActionButton(
-                          label: 'รีเซ็ต',
-                          onPressed: resetAll,
-                          alt: true,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                ],
+                    const SizedBox(height: 24),
+                  ],
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
+
+  Future<void> _resetReward() async {
+    final cfg = await Configuration.getConfig();
+    final base = cfg['apiEndpoint'] as String;
+    final url = Uri.parse('$base/reward/reset');
+
+    // ส่ง id ผ่านโมเดล ResetRequest
+    final payload = ResetRequest(id: widget.userIdx).toJson();
+
+    try {
+      final res = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+
+      if (!mounted) return;
+
+      if (res.statusCode == 200) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('✅ รีเซ็ตงวดใหม่สำเร็จ')));
+        // เคลียร์ช่องกรอก + รีโหลดรายการ
+        numberCtl.clear();
+        qtyCtl.text = '1';
+        qty = 1;
+        _loadLotto();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('รีเซ็ตไม่สำเร็จ (${res.statusCode}): ${res.body}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เชื่อมต่อไม่ได้: $e')));
+    }
+  }
+
+  Future<void> _confirmReset() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => AlertDialog(
+        title: const Text('ยืนยันรีเซ็ตงวดใหม่'),
+        content: const Text(
+          'การรีเซ็ตจะลบ orders และ lotto ทั้งหมด และสร้างงวดใหม่ คุณแน่ใจหรือไม่?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ยกเลิก'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('รีเซ็ต'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _resetReward();
+    }
+  }
 }
 
-// ---------------- Widgets ย่อย ----------------
+// ========= Widgets ย่อย =========
 
 class _RoundIconButton extends StatelessWidget {
   final IconData icon;
@@ -332,8 +687,8 @@ class _RoundIconButton extends StatelessWidget {
         customBorder: const CircleBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(8.0),
-          child: Icon(icon, color: Colors.black87),
+          padding: const EdgeInsets.all(10.0),
+          child: Icon(icon, color: Colors.black87, size: 22),
         ),
       ),
     );
@@ -348,36 +703,69 @@ class _NumberTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: const [
           BoxShadow(
             color: Color(0x1F000000),
-            blurRadius: 6,
-            offset: Offset(0, 3),
+            blurRadius: 8,
+            offset: Offset(0, 4),
           ),
         ],
-        border: Border.all(color: const Color(0xFFE3E8EF)),
+        border: Border.all(color: const Color(0xFFE3E8EF), width: 1.0),
       ),
       child: Row(
         children: [
-          Text(
-            'ชุดที่ $index',
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF7B8794),
-              fontWeight: FontWeight.w600,
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 90),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'ชุดที่ $index',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D4ED8),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-          const Spacer(),
-          Text(
-            number,
-            style: const TextStyle(
-              fontSize: 16,
-              color: Color(0xFF111827),
-              fontWeight: FontWeight.w800,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  number,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF111827),
+                    letterSpacing: 1.3,
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -389,7 +777,7 @@ class _NumberTile extends StatelessWidget {
 class _BigActionButton extends StatelessWidget {
   final String label;
   final VoidCallback onPressed;
-  final bool alt; // ปุ่มล่าง (โทนจางกว่า)
+  final bool alt;
   const _BigActionButton({
     required this.label,
     required this.onPressed,

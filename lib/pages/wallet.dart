@@ -1,7 +1,14 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
 import 'package:flutter_application_2/widgets/app_footer.dart';
-import 'package:flutter_application_2/pages/top_up_page.dart';
-import 'package:flutter_application_2/pages/withdraw_page.dart';
+import 'package:flutter_application_2/pages/wallet_up.dart';
+import 'package:flutter_application_2/pages/wallet_down.dart';
+import '../config/config.dart';
+// ปรับ path ให้ตรงกับไฟล์โมเดลกระเป๋าของคุณ
+import '../model/response/wallet_get_request.dart';
+import '../widgets/app_header.dart';
 
 class WalletPage extends StatefulWidget {
   final int userIdx;
@@ -12,32 +19,86 @@ class WalletPage extends StatefulWidget {
 }
 
 class _WalletPageState extends State<WalletPage> {
-  // สมมติเป็นค่าจากเซิร์ฟเวอร์
-  double balance = 9999999;
-  double creditLimit = 200000000;
+  // state
+  WalletGetRequest? _wallet; // ข้อมูลจาก API
+  Future<WalletGetRequest>? _walletFuture; // ใช้คู่กับ FutureBuilder
+  double creditLimit = 200000000; // สมมติวงเงิน (ถ้ามี API ค่อยแทน)
 
-  String _fmt(num n) {
+  // ---------- helpers ----------
+  String _fmtInt(num n) {
     final s = n.toStringAsFixed(0);
     return s.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
   }
 
+  String _fmtWallet(String? s) {
+    if (s == null || s.isEmpty) return '…';
+    final v = double.tryParse(s);
+    if (v == null) return s;
+    // แสดงแบบจำนวนเต็มใส่คอมม่า (หรือจะใช้ทศนิยมก็ได้)
+    return _fmtInt(v);
+  }
+
+  num _walletAsNum() {
+    final v = double.tryParse(_wallet?.wallet ?? '');
+    return v ?? 0;
+  }
+
+  // โหลด wallet จริง
+  Future<void> _loadWallet() async {
+    final cfg = await Configuration.getConfig();
+    final base = cfg['apiEndpoint'];
+
+    // ถ้าคุณมีเส้นเฉพาะ wallet ให้ใช้: final url = '$base/wallet/${widget.userIdx}';
+    final url = '$base/users/${widget.userIdx}';
+
+    setState(() {
+      _walletFuture = http.get(Uri.parse(url)).then((res) {
+        if (res.statusCode != 200) {
+          throw Exception('โหลด wallet ไม่สำเร็จ (${res.statusCode})');
+        }
+        final data = jsonDecode(res.body);
+
+        // map เฉพาะ 2 ฟิลด์ที่โมเดลต้องการ
+        _wallet = WalletGetRequest(
+          userId: data['user_id'] ?? widget.userIdx,
+          wallet: (data['wallet'] ?? '').toString(),
+        );
+        return _wallet!;
+      });
+    });
+  }
+
+  // ---------- navigation ----------
   void _onTopup() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => TopUpPage(
-          userIdx: widget.userIdx,
-          balance: balance, // ส่งยอดปัจจุบันไปโชว์/ใช้ตรวจ
-        ),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => WalletUpPage(
+              userIdx: widget.userIdx,
+              balance: _walletAsNum().toDouble(), // ส่งยอดปัจจุบันจริง
+            ),
+          ),
+        )
+        .then((_) => _loadWallet()); // กลับมาหน้านี้แล้วรีเฟรช
   }
 
   void _onWithdraw() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => WithdrawPage(userIdx: widget.userIdx, balance: balance),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => WalletDownPage(
+              userIdx: widget.userIdx,
+              balance: _walletAsNum().toDouble(),
+            ),
+          ),
+        )
+        .then((_) => _loadWallet());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWallet();
   }
 
   @override
@@ -51,7 +112,7 @@ class _WalletPageState extends State<WalletPage> {
             // พื้นหลัง
             SizedBox.expand(
               child: Image.asset(
-                'assets/images/bg (2).png', // ใช้ภาพเดียวกับหน้าหลัก
+                'assets/images/bg (2).png',
                 fit: BoxFit.cover,
                 alignment: Alignment.topCenter,
               ),
@@ -69,200 +130,198 @@ class _WalletPageState extends State<WalletPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // แถวหัว: LOTTERY + badge ยอดย่อ
-                    Row(
-                      children: [
-                        const Text(
-                          'LOTTERY',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: 1.3,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.95),
-                            borderRadius: BorderRadius.circular(22),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x33000000),
-                                blurRadius: 8,
-                                offset: Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.account_balance_wallet_rounded,
-                                color: Colors.orange,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '999',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF263238),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                    // หัว + badge กระเป๋า
+                    AppHeader(
+                      userId: widget.userIdx, // ส่ง userId ที่ล็อกอินอยู่
                     ),
 
-                    const SizedBox(height: 24),
-
-                    // การ์ดวอลเล็ต
-                    Center(
-                      child: Container(
-                        width: w.clamp(0, 420),
-                        padding: const EdgeInsets.fromLTRB(18, 22, 18, 22),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x33000000),
-                              blurRadius: 18,
-                              offset: Offset(0, 8),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            // ไอคอนใหญ่ด้านบน
-                            Container(
-                              width: 88,
-                              height: 88,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF7FF),
-                                borderRadius: BorderRadius.circular(18),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x14000000),
-                                    blurRadius: 8,
-                                    offset: Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.payments_rounded,
-                                size: 44,
-                                color: Color(0xFF3AA7C3),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-
-                            const Text(
-                              'วอลเล็ต',
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF222222),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-
-                            const Text(
-                              'ยอดเงินคงเหลือ',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFF7A7F87),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-
-                            // ตัวเลขใหญ่ + บาท
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                    // การ์ดวอลเล็ต (ใช้ FutureBuilder เพื่อแสดงกำลังโหลด/ error)
+                    FutureBuilder<WalletGetRequest>(
+                      future: _walletFuture,
+                      builder: (context, snap) {
+                        if (snap.connectionState == ConnectionState.waiting) {
+                          return const Padding(
+                            padding: EdgeInsets.only(top: 60),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        if (snap.hasError) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 40),
+                            child: Column(
                               children: [
                                 Text(
-                                  _fmt(balance),
-                                  style: const TextStyle(
-                                    fontSize: 34,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 1.2,
-                                    color: Color(0xFF1F2937),
-                                  ),
+                                  'โหลดข้อมูลวอลเล็ตไม่สำเร็จ: ${snap.error}',
+                                  style: const TextStyle(color: Colors.red),
                                 ),
-                                const SizedBox(width: 8),
-                                const Padding(
-                                  padding: EdgeInsets.only(bottom: 4),
-                                  child: Text(
-                                    'บาท',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Color(0xFF7A7F87),
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
+                                const SizedBox(height: 8),
+                                OutlinedButton(
+                                  onPressed: _loadWallet,
+                                  child: const Text('ลองใหม่'),
                                 ),
                               ],
                             ),
+                          );
+                        }
 
-                            const SizedBox(height: 14),
-                            const Divider(
-                              thickness: 1.2,
-                              color: Color(0xFFE5E7EB),
+                        final balance = _walletAsNum();
+
+                        return Center(
+                          child: Container(
+                            width: w.clamp(0, 420),
+                            padding: const EdgeInsets.fromLTRB(18, 22, 18, 22),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(24),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x33000000),
+                                  blurRadius: 18,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 8),
-
-                            // วงเงินในวอลเล็ต
-                            Row(
+                            child: Column(
                               children: [
+                                // แถวหัวการ์ด + รีเฟรช
+                                Row(
+                                  children: [
+                                    const SizedBox(width: 4),
+                                    const Text(
+                                      'วอลเล็ต',
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF222222),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    IconButton(
+                                      tooltip: 'รีเฟรช',
+                                      onPressed: _loadWallet,
+                                      icon: const Icon(Icons.refresh),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+
+                                // ไอคอนใหญ่
+                                Container(
+                                  width: 88,
+                                  height: 88,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF7FF),
+                                    borderRadius: BorderRadius.circular(18),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x14000000),
+                                        blurRadius: 8,
+                                        offset: Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.payments_rounded,
+                                    size: 44,
+                                    color: Color(0xFF3AA7C3),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+
                                 const Text(
-                                  'วงเงินในวอลเล็ต',
+                                  'ยอดเงินคงเหลือ',
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: Color(0xFF7A7F87),
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                const Spacer(),
-                                Text(
-                                  _fmt(creditLimit),
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Color(0xFF1F2937),
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                const SizedBox(height: 10),
+
+                                // ตัวเลขใหญ่ + บาท
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      _fmtInt(balance),
+                                      style: const TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 1.2,
+                                        color: Color(0xFF1F2937),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Padding(
+                                      padding: EdgeInsets.only(bottom: 4),
+                                      child: Text(
+                                        'บาท',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: Color(0xFF7A7F87),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 14),
+                                const Divider(
+                                  thickness: 1.2,
+                                  color: Color(0xFFE5E7EB),
+                                ),
+                                const SizedBox(height: 8),
+
+                                // วงเงินในวอลเล็ต
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'วงเงินในวอลเล็ต',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Color(0xFF7A7F87),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Text(
+                                      _fmtInt(creditLimit),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: Color(0xFF1F2937),
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 24),
+
+                                // ปุ่ม เติมเงิน / ถอนเงิน
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceEvenly,
+                                  children: [
+                                    _ActionIcon(
+                                      icon: Icons.add_card_rounded,
+                                      label: 'เติมเงิน',
+                                      onTap: _onTopup,
+                                    ),
+                                    _ActionIcon(
+                                      icon:
+                                          Icons.account_balance_wallet_outlined,
+                                      label: 'ถอนเงิน',
+                                      onTap: _onWithdraw,
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-
-                            const SizedBox(height: 24),
-
-                            // ปุ่ม เติมเงิน / ถอนเงิน
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                _ActionIcon(
-                                  icon: Icons.add_card_rounded,
-                                  label: 'เติมเงิน',
-                                  onTap: _onTopup, // → ไปหน้าเติมเงิน
-                                ),
-                                _ActionIcon(
-                                  icon: Icons.account_balance_wallet_outlined,
-                                  label: 'ถอนเงิน',
-                                  onTap: _onWithdraw, // → ไปหน้าถอนเงิน
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 24),
@@ -273,10 +332,7 @@ class _WalletPageState extends State<WalletPage> {
           ],
         ),
       ),
-      bottomNavigationBar: AppFooter(
-        userIdx: widget.userIdx,
-        activeIndex: 2,
-      ), // <- ตามที่ขอ
+      bottomNavigationBar: AppFooter(userIdx: widget.userIdx, activeIndex: 2),
     );
   }
 }

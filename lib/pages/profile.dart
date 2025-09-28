@@ -5,7 +5,7 @@ import 'package:flutter_application_2/pages/login.dart';
 import 'package:flutter_application_2/widgets/app_footer.dart';
 import 'package:flutter_application_2/config/config.dart';
 
-// ---------- Model (ตามที่ให้มา) ----------
+// ---------- Model ----------
 PorfileResponse porfileResponseFromJson(String str) =>
     PorfileResponse.fromJson(json.decode(str));
 
@@ -83,8 +83,6 @@ class _ProfileState extends State<Profile> {
     });
 
     try {
-      // TODO: ปรับ path ให้ตรงกับ backend ของคุณ
-      // เช่น /users/{id} หรือ /users/{id}/profile
       final res = await http.get(Uri.parse('$apiUrl/users/${widget.userIdx}'));
 
       if (res.statusCode == 200) {
@@ -108,7 +106,6 @@ class _ProfileState extends State<Profile> {
   }
 
   String _formatDate(DateTime d) {
-    // yyyy-MM-dd
     final mm = d.month.toString().padLeft(2, '0');
     final dd = d.day.toString().padLeft(2, '0');
     return '${d.year}-$mm-$dd';
@@ -117,7 +114,6 @@ class _ProfileState extends State<Profile> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Header
       appBar: AppBar(
         backgroundColor: const Color(0xFF98DBEB),
         elevation: 0,
@@ -144,7 +140,6 @@ class _ProfileState extends State<Profile> {
                 ),
                 child: Column(
                   children: [
-                    // Avatar
                     CircleAvatar(
                       radius: 54,
                       backgroundColor: const Color(0xFFE6E6E6),
@@ -156,7 +151,6 @@ class _ProfileState extends State<Profile> {
                     ),
                     const SizedBox(height: 28),
 
-                    // ข้อมูลจากโมเดล
                     _ProfileRow(
                       label: 'ชื่อ - นามสกุล',
                       value: data?.name ?? '-',
@@ -176,16 +170,96 @@ class _ProfileState extends State<Profile> {
 
                     const SizedBox(height: 60),
 
-                    // Logout button (ยังไม่ผูก)
                     SizedBox(
                       width: 240,
                       height: 48,
                       child: ElevatedButton(
                         onPressed: () {
-                          Navigator.pushAndRemoveUntil(
-                            context,
-                            MaterialPageRoute(builder: (_) => const Login()),
-                            (route) => false, // ล้าง history ออกหมด
+                          showDialog(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (BuildContext context) {
+                              return Dialog(
+                                backgroundColor: const Color(
+                                  0xFF6ACACD,
+                                ), // ✅ สีพื้นหลัง
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.warning_amber_rounded,
+                                        color: Colors.white,
+                                        size: 64,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      const Text(
+                                        'คำเตือน',
+                                        style: TextStyle(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'คุณตกลงที่จะออกจากระบบหรือไม่?',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 24),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceEvenly,
+                                        children: [
+                                          ElevatedButton(
+                                            onPressed: () =>
+                                                Navigator.pop(context),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: Colors.white,
+                                              foregroundColor: Colors.black,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                            ),
+                                            child: const Text("ไม่"),
+                                          ),
+                                          ElevatedButton(
+                                            onPressed: () {
+                                              Navigator.pop(context);
+                                              Navigator.pushAndRemoveUntil(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => const Login(),
+                                                ),
+                                                (route) => false,
+                                              );
+                                            },
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: Colors.redAccent,
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                            ),
+                                            child: const Text("ใช่"),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
                           );
                         },
                         style: ElevatedButton.styleFrom(
@@ -212,13 +286,12 @@ class _ProfileState extends State<Profile> {
 
       backgroundColor: Colors.white,
 
-      // Footer: ส่ง userIdx ให้ด้วย
       bottomNavigationBar: AppFooter(activeIndex: 4, userIdx: widget.userIdx),
     );
   }
 }
 
-/// แถว label ซ้าย (เทา) + value ขวา (ดำตัวหนา)
+/// แถว label + value
 class _ProfileRow extends StatelessWidget {
   final String label;
   final String value;
@@ -257,7 +330,7 @@ class _ProfileRow extends StatelessWidget {
   }
 }
 
-/// หน้าข้อผิดพลาดพร้อมปุ่มลองใหม่
+/// แสดง error + ปุ่ม retry
 class _ErrorView extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;

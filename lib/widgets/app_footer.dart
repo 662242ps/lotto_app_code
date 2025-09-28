@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_2/pages/main_user.dart';
 import 'package:flutter_application_2/pages/profile.dart';
 import 'package:flutter_application_2/pages/wallet.dart';
+import 'package:flutter_application_2/pages/MyLotto.dart';
+import 'package:flutter_application_2/pages/CheckReward.dart';
 
 // FooterItem class
 class _FooterItem {
@@ -64,12 +66,12 @@ class AppFooter extends StatelessWidget {
                       ),
                     );
                   } else if (i == 1) {
-                    // Navigator.pushReplacement(
-                    //   context,
-                    //   MaterialPageRoute(
-                    //     builder: (_) => MyLotto(userIdx: userIdx),
-                    //   ),
-                    // );
+                    Navigator.pushReplacement(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => MyLottery(userIdx: userIdx),
+                      ),
+                    );
                   } else if (i == 2) {
                     Navigator.pushReplacement(
                       context,
@@ -78,12 +80,12 @@ class AppFooter extends StatelessWidget {
                       ),
                     );
                   } else if (i == 3) {
-                    // Navigator.pushReplacement(
-                    //   context,
-                    //   MaterialPageRoute(
-                    //     builder: (_) => CheckReward(userIdx: userIdx),
-                    //   ),
-                    // );
+                    Navigator.pushReplacement(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CheckReward(userIdx: userIdx),
+                      ),
+                    );
                   } else if (i == 4) {
                     Navigator.pushReplacement(
                       context,

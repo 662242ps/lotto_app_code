@@ -1,10 +1,16 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_application_2/model/request/withdraw_post_req.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:flutter_application_2/widgets/app_footer.dart';
-import '../config/config.dart'; // Configuration.getConfig()
-import '../model/response/Lotto_response.dart'; // lottoResponseFromJson, LottoResponse
+import '../config/config.dart';
+import '../model/response/Lotto_response.dart';
+import '../widgets/app_header.dart';
+import '../model/response/Wallet_Get_Request.dart';
+import '../model/request/orders_post_req.dart';
+
+import 'package:flutter_application_2/pages/wallet_up.dart';
 
 class MainUser extends StatefulWidget {
   final int userIdx;
@@ -15,27 +21,44 @@ class MainUser extends StatefulWidget {
 }
 
 class _MainUserState extends State<MainUser> {
+  // เปลี่ยนเป็น nullable เพื่อกันการอ่านก่อนถูก set
+  String? apiUrl;
+
   final TextEditingController searchCtl = TextEditingController();
-  double wallet = 999.0;
+
+  WalletGetRequest? _wallet;
+  Future<WalletGetRequest>? _walletFuture;
 
   Future<List<LottoResponse>>? _future;
   List<LottoResponse> _all = [];
   List<LottoResponse> _filtered = [];
 
-  String pretty(String six) {
-    final s = six.padLeft(6, '0').substring(0, 6);
+  bool _canShow(LottoResponse e) {
+    final s = (e.status ?? '').trim();
+    return s == 'ยังไม่ถูกซื้อ' || s.isEmpty || s.toLowerCase() == 'available';
+  }
+
+  String pretty(String? six) {
+    final raw = (six ?? '').replaceAll(RegExp(r'\D'), '');
+    final s = raw.padLeft(6, '0').substring(0, 6);
     return '${s.substring(0, 3)} ${s.substring(3)}';
   }
 
   @override
   void initState() {
     super.initState();
+    Configuration.getConfig().then((cfg) {
+      if (!mounted) return;
+      setState(() => apiUrl = cfg['apiEndpoint']);
+    });
     _load();
+    _loadWallet();
   }
 
+  // โหลดรายการลอตเตอรี่
   void _load() async {
     final config = await Configuration.getConfig();
-    final base = config['apiEndpoint']; // เช่น http://10.160.49.197:3000
+    final base = config['apiEndpoint'];
     final url = '$base/lotto';
 
     setState(() {
@@ -43,10 +66,43 @@ class _MainUserState extends State<MainUser> {
         if (res.statusCode != 200) {
           throw Exception('โหลดรายการ lotto ไม่สำเร็จ (${res.statusCode})');
         }
-        final list = lottoResponseFromJson(res.body);
+
+        final body = jsonDecode(res.body);
+
+        final list = (body is Map && body.containsKey('lotto'))
+            ? (body['lotto'] as List)
+                  .map((e) => LottoResponse.fromJson(e))
+                  .toList()
+            : (body as List).map((e) => LottoResponse.fromJson(e)).toList();
+
         _all = list;
-        _filtered = list;
+        _filtered = list.where(_canShow).toList();
         return list;
+      });
+    });
+  }
+
+  // โหลดยอดเงินกระเป๋า
+  void _loadWallet() async {
+    final config = await Configuration.getConfig();
+    final base = config['apiEndpoint'];
+
+    final url = '$base/users/${widget.userIdx}';
+
+    setState(() {
+      _walletFuture = http.get(Uri.parse(url)).then((res) {
+        if (res.statusCode != 200) {
+          throw Exception('โหลด wallet ไม่สำเร็จ (${res.statusCode})');
+        }
+        final data = jsonDecode(res.body);
+
+        final w = WalletGetRequest(
+          userId: data['user_id'] ?? widget.userIdx,
+          wallet: (data['wallet'] ?? '').toString(),
+        );
+
+        _wallet = w;
+        return w;
       });
     });
   }
@@ -54,73 +110,204 @@ class _MainUserState extends State<MainUser> {
   void _filter() {
     final q = searchCtl.text.trim();
     if (q.isEmpty) {
-      setState(() => _filtered = _all);
+      setState(() => _filtered = _all.where(_canShow).toList());
       return;
     }
     setState(() {
-      _filtered = _all.where((e) => e.number.contains(q)).toList();
+      _filtered = _all
+          .where(_canShow)
+          .where((e) => (e.number ?? '').contains(q))
+          .toList();
     });
   }
 
-  // ---------- Dialog ยืนยันซื้อ โชว์เลขที่กด ----------
-  void _showConfirm(String shownNumber) async {
-    final result = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => Dialog(
-        backgroundColor: const Color(0xFF9BE2EA),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'คำเตือน',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                ),
+  // ---------- POST orders ----------
+  Future<void> orders(int userId, int lottoId, double price) async {
+    try {
+      // ✅ เช็คเงินอีกครั้ง
+      final walletVal = double.tryParse(_wallet?.wallet ?? '0') ?? 0;
+      if (walletVal < price) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("❌ ยอดเงินไม่พอในการซื้อสลาก")),
+        );
+        return;
+      }
+
+      // กันกรณี apiUrl ยังไม่ถูกตั้งค่า
+      final base = apiUrl ?? (await Configuration.getConfig())['apiEndpoint'];
+
+      // 1) ยิง API orders
+      final req = OrdersPostReq(userId: userId, lottoId: lottoId);
+      final response = await http.post(
+        Uri.parse('$base/orders'),
+        headers: {"Content-Type": "application/json; charset=utf-8"},
+        body: ordersPostReqToJson(req),
+      );
+
+      if (response.statusCode == 200) {
+        // 2) ยิง API withdraw เพื่อตัดเงิน
+        final reqWithdraw = WithdrawPostReq(amount: price.toInt());
+        final responseWithdraw = await http.post(
+          Uri.parse('$base/withdraw/$userId'),
+          headers: {"Content-Type": "application/json; charset=utf-8"},
+          body: withdrawPostReqToJson(reqWithdraw),
+        );
+
+        if (responseWithdraw.statusCode == 200) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("✅ ซื้อสลากและหักเงินสำเร็จ")),
+          );
+          _load();
+          _loadWallet();
+        } else {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                "⚠ สั่งซื้อสำเร็จ แต่หักเงินไม่สำเร็จ: "
+                "${responseWithdraw.statusCode}",
               ),
-              const SizedBox(height: 2),
-              const Text(
-                'คุณตกลงที่จะซื้อหรือไม่',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
+            ),
+          );
+        }
+      } else {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("❌ ซื้อสลากไม่สำเร็จ: ${response.statusCode}"),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("เกิดข้อผิดพลาดในการซื้อสลาก")),
+      );
+    }
+  }
+
+  // ---------- Dialog ยืนยันซื้อ ----------
+  void _showConfirm(
+    String shownNumber,
+    double price,
+    double wallet,
+    int lottoId,
+  ) async {
+    if (wallet < price) {
+      await showDialog(
+        context: context,
+        barrierDismissible: true,
+        builder: (_) => Dialog(
+          backgroundColor: const Color(0xFF55D6DD),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'ไม่สามารถดำเนินการได้',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE0F5F7),
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x33000000),
-                      blurRadius: 6,
-                      offset: Offset(0, 3),
+                const SizedBox(height: 8),
+                const Text(
+                  'ยอดเงินใน wallet ไม่เพียงพอ',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.orange,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text(
+                          'ตกลง',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          Navigator.pop(context);
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => WalletUpPage(
+                                userIdx: widget.userIdx,
+                                balance:
+                                    double.tryParse(_wallet?.wallet ?? '0') ??
+                                    0,
+                              ),
+                            ),
+                          );
+                          _loadWallet();
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: const Text(
+                          'เติมเงิน',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                child: Center(
-                  child: Text(
-                    shownNumber, // เช่น "123 555"
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.black,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
+              ],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    // ✅ ใช้ StatefulBuilder + ตัวแปร processing เพื่อ "ซ่อนปุ่ม" ระหว่าง await
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false, // กันกดปิดระหว่างกำลังสั่งซื้อ
+      builder: (_) {
+        bool processing = false;
+
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Widget actions;
+            if (processing) {
+              actions = const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: CircularProgressIndicator()),
+              );
+            } else {
+              actions = Row(
                 children: [
                   Expanded(
                     child: ElevatedButton(
@@ -128,10 +315,6 @@ class _MainUserState extends State<MainUser> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFF5A623),
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        elevation: 0,
                       ),
                       child: const Text(
                         'ไม่',
@@ -142,14 +325,24 @@ class _MainUserState extends State<MainUser> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () => Navigator.pop(context, true),
+                      onPressed: () async {
+                        // กันกดซ้ำ
+                        if (processing) return;
+                        setDialogState(() => processing = true);
+
+                        try {
+                          await orders(widget.userIdx, lottoId, price);
+                          if (Navigator.of(context).canPop()) {
+                            Navigator.pop(context, true);
+                          }
+                        } catch (_) {
+                          // ถ้าอยากแสดง error รายละเอียดเพิ่มได้
+                          setDialogState(() => processing = false);
+                        }
+                      },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF51B05A),
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        elevation: 0,
                       ),
                       child: const Text(
                         'ใช่',
@@ -158,22 +351,72 @@ class _MainUserState extends State<MainUser> {
                     ),
                   ),
                 ],
+              );
+            }
+
+            return Dialog(
+              backgroundColor: const Color(0xFF9BE2EA),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
-            ],
-          ),
-        ),
-      ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'คำเตือน',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'คุณตกลงที่จะซื้อหรือไม่',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0F5F7),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Center(
+                        child: Text(
+                          shownNumber,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.black,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    actions,
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
 
-    if (result == true) {
-      // TODO: เรียก API ซื้อ/เพิ่มเข้าตะกร้าตามต้องการ
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('ยืนยันซื้อเลข $shownNumber (ตัวอย่าง)')),
-      );
+    if (result == true && mounted) {
+      _load();
+      _loadWallet();
     }
   }
-  // -----------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +426,6 @@ class _MainUserState extends State<MainUser> {
       body: SafeArea(
         child: Stack(
           children: [
-            // พื้นหลัง
             SizedBox.expand(
               child: Image.asset(
                 'assets/images/bg (2).png',
@@ -191,13 +433,10 @@ class _MainUserState extends State<MainUser> {
                 alignment: Alignment.topCenter,
               ),
             ),
-            // โทนฟ้าทับด้านบน
             Container(
               height: 320,
               decoration: const BoxDecoration(color: Color(0xAA55D6DD)),
             ),
-
-            // เนื้อหา
             SingleChildScrollView(
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -207,50 +446,7 @@ class _MainUserState extends State<MainUser> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // แถวหัว: LOTTERY + กระเป๋าเงิน
-                    Row(
-                      children: [
-                        const Text(
-                          'LOTTERY',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: 1.3,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.95),
-                            borderRadius: BorderRadius.circular(22),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x33000000),
-                                blurRadius: 8,
-                                offset: Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(
-                                Icons.account_balance_wallet_rounded,
-                                color: Colors.orange,
-                                size: 18,
-                              ),
-                              SizedBox(width: 6),
-                              _WalletText(),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-
+                    AppHeader(userId: widget.userIdx),
                     const SizedBox(height: 16),
                     const Center(
                       child: Text(
@@ -263,8 +459,6 @@ class _MainUserState extends State<MainUser> {
                       ),
                     ),
                     const SizedBox(height: 16),
-
-                    // การ์ดกลาง
                     Center(
                       child: Container(
                         width: w.clamp(0, 420),
@@ -291,8 +485,6 @@ class _MainUserState extends State<MainUser> {
                               ),
                             ),
                             const SizedBox(height: 14),
-
-                            // กล่องด้านใน
                             Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
@@ -311,7 +503,6 @@ class _MainUserState extends State<MainUser> {
                               ),
                               child: Column(
                                 children: [
-                                  // แถวค้นหา + รีเฟรช
                                   Row(
                                     children: [
                                       Expanded(
@@ -366,8 +557,6 @@ class _MainUserState extends State<MainUser> {
                                     ],
                                   ),
                                   const SizedBox(height: 12),
-
-                                  // โหลดและแสดงรายการจาก API
                                   FutureBuilder<List<LottoResponse>>(
                                     future: _future,
                                     builder: (context, snap) {
@@ -427,19 +616,33 @@ class _MainUserState extends State<MainUser> {
                                               crossAxisCount: 2,
                                               mainAxisSpacing: 12,
                                               crossAxisSpacing: 12,
-                                              mainAxisExtent: 92,
+                                              mainAxisExtent: 130,
                                             ),
                                         itemCount: items.length,
                                         itemBuilder: (_, i) {
                                           final item = items[i];
                                           return _TicketCard(
                                             number: pretty(item.number),
-                                            price: item
-                                                .price, // ในโมเดลเป็น String
-                                            status: item.status,
-                                            onTap: () => _showConfirm(
-                                              pretty(item.number),
-                                            ),
+                                            price: (item.price ?? '0'),
+                                            status: (item.status ?? ''),
+                                            onTap: () {
+                                              final priceVal =
+                                                  double.tryParse(
+                                                    item.price ?? '0',
+                                                  ) ??
+                                                  0;
+                                              final walletVal =
+                                                  double.tryParse(
+                                                    _wallet?.wallet ?? '0',
+                                                  ) ??
+                                                  0;
+                                              _showConfirm(
+                                                pretty(item.number),
+                                                priceVal,
+                                                walletVal,
+                                                item.lottoId!,
+                                              );
+                                            },
                                           );
                                         },
                                       );
@@ -452,7 +655,6 @@ class _MainUserState extends State<MainUser> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 24),
                   ],
                 ),
@@ -466,26 +668,11 @@ class _MainUserState extends State<MainUser> {
   }
 }
 
-// แสดงยอดเงิน
-class _WalletText extends StatelessWidget {
-  const _WalletText();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Text(
-      '999.00',
-      style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w800,
-        color: Color(0xFF263238),
-      ),
-    );
-  }
-}
+// ===== Widgets =====
 
 class _TicketCard extends StatelessWidget {
   final String number;
-  final String price; // ให้ตรงกับโมเดล
+  final String price;
   final String status;
   final VoidCallback? onTap;
 
@@ -496,78 +683,91 @@ class _TicketCard extends StatelessWidget {
     this.onTap,
   });
 
+  String _fmtBaht(String s) {
+    final v = double.tryParse(s) ?? 0;
+    return v.toStringAsFixed(2);
+    // ถ้าต้องการฟอร์แมตแบบมีคอมม่าก็ไปใช้ intl.NumberFormat ได้
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isAvailable = status.toLowerCase() == 'available';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap, // กดที่กล่องเลข
-          child: Container(
-            height: 52,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8EDFF),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFF8AD0EC), width: 1.4),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1F000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Center(
-              child: Text(
-                number,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 2,
-                  color: Color(0xFF1E293B),
+    final s = status.trim().toLowerCase();
+    final isAvailable = s.isEmpty || s == 'ยังไม่ถูกซื้อ' || s == 'available';
+    final label = isAvailable ? 'ยังไม่ถูกซื้อ' : 'ถูกซื้อแล้ว';
+
+    return Container(
+      padding: const EdgeInsets.all(6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: isAvailable ? onTap : null, // กันกดถ้าซื้อแล้ว
+            child: Container(
+              height: 52,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8EDFF),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF8AD0EC), width: 1.4),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x1F000000),
+                    blurRadius: 6,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Center(
+                child: Text(
+                  number,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2,
+                    color: Color(0xFF1E293B),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Text(
-              '$price บาท',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: Colors.black87,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: isAvailable
-                    ? const Color(0xFFE6F8F0)
-                    : const Color(0xFFFFEFEF),
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Text(
-                isAvailable ? 'ว่าง' : status,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: isAvailable
-                      ? const Color(0xFF0B8F55)
-                      : const Color(0xFFD93D3D),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${_fmtBaht(price)} บาท',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.black87,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-      ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isAvailable
+                      ? const Color(0xFFE6F8F0)
+                      : const Color(0xFFFFEFEF),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: isAvailable
+                        ? const Color(0xFF0B8F55)
+                        : const Color(0xFFD93D3D),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
